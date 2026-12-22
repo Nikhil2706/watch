@@ -3,10 +3,10 @@
  *
  * Jellyfin re-reads a folder without reporting a task for it, so nothing says
  * when it is done or that it failed. On 2026-12-22 a scan of Brad Bird's
- * folder put seven films in Jellyfin (a search found them), and then a lookup
- * at TMDB timed out and the library's own listing, which is all the site
- * reads, never got them. Scanning the folder again did not help; a scan of
- * the whole library did.
+ * folder put seven films in Jellyfin (a search found them), but the library's
+ * own listing, which is all the site reads, never got them; four Fellini films
+ * went the same way hours later. Scanning the folder again did not help; a
+ * scan of the whole library did, both times.
  *
  * So the scan waits for the new files to be listed, and when they stop
  * arriving with some still missing it has the whole library read.
