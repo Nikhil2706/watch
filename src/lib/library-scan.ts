@@ -1,6 +1,6 @@
 import "server-only";
 
-import { readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { extname, join } from "node:path";
 
 import { holdAdminMoviesForScan } from "./admin-library-cache";
@@ -8,6 +8,8 @@ import { syncLeavingPick } from "./folder-removals";
 import { asRows, getDb, transaction } from "./db";
 import { env } from "./env";
 import {
+  getLibraryScanStatus,
+  listAllMoviesAdmin,
   listKnownMediaPaths,
   listLibraryFolderPaths,
   refreshFolders,
@@ -17,6 +19,7 @@ import {
 import { checkLibraryDrive, expectedTopFolders, type DriveCheck } from "./library-drive";
 import { filesToHold, HELD_REASON_PREFIX, holdsToRelease } from "./library-folders";
 import { relinkUnmatchedPickItems } from "./picks";
+import { filesToExpect, waitForListing } from "./scan-check";
 import { relinkUnmatchedAccoladeEntries, relinkUnmatchedArticleLinks } from "./scraping/articles";
 import { relinkUnmatchedFilmSeriesEntries } from "./scraping/film-series";
 import { invalidateLibraryIndex } from "./scraping/match";
@@ -64,6 +67,7 @@ export async function assertLibraryDrivePresent(): Promise<void> {
  * folder at the top), so every other new file it would find is held back
  * first (holdEverythingElse). `scanned` says which folders were re-read, and
  * is empty when the whole library was; `held` and `released` count holds.
+ * A folder scan is then checked in the background (checkListed).
  */
 export async function scanLibraryNow(
   folders: string[] = [],
@@ -80,8 +84,11 @@ export async function scanLibraryNow(
   let scanned: string[] = [];
   let held = 0;
   let released = 0;
+  let expected: string[] = [];
   if (folders.length > 0) {
     console.log(`[library-scan] scan asked for: ${folders.join(" | ")}`);
+    // Which files are new has to be asked before Jellyfin reads them.
+    expected = await newFilesUnder(folders);
     ({ scanned, held, released } = await readOnly(folders, folders));
   } else {
     await refreshLibrary();
@@ -122,8 +129,91 @@ export async function scanLibraryNow(
   void import("./series-autogroup")
     .then((m) => m.autoGroupAfterScan())
     .catch((error) => console.error("[library-scan] episode grouping failed:", error));
+  // Only a re-read of folders can leave its films unlisted; when the whole
+  // library was read there is nothing more to fall back on.
+  if (scanned.length > 0) {
+    void checkListed(folders, expected).catch((error) =>
+      console.error("[library-scan] could not check the scanned folders:", error),
+    );
+  }
 
   return { subtitlesPromoted: subtitles.promoted.length, scanned, held, released };
+}
+
+/** Every path in the listing the site is built from. */
+async function listedPaths(): Promise<Set<string>> {
+  const items = await listAllMoviesAdmin({ withMediaSources: false });
+  return new Set(items.map((i) => i.Path).filter((p): p is string => typeof p === "string"));
+}
+
+/** Files a whole-library read has already failed to list: a second copy Jellyfin folds into its film, say. */
+const neverListed = new Set<string>();
+
+/** What a scan of `folders` should add to the listing. */
+async function newFilesUnder(folders: string[]): Promise<string[]> {
+  const listed = await listedPaths();
+  const files = folders.flatMap((folder) => filesToExpect(videoFilesUnder(folder), listed, folder));
+  return [...new Set(files)].filter((path) => !neverListed.has(path));
+}
+
+/** Folder scans whose files are not all listed yet. */
+const beingChecked = new Set<string[]>();
+/** One whole-library fallback at a time. */
+let fallback: Promise<void> = Promise.resolve();
+
+/**
+ * Waits for a folder scan's new files to reach the listing, and has the whole
+ * library read when they do not (scan-check.ts says why that happens). Other
+ * new files are held back as for any folder scan, except in folders whose own
+ * scan is still being checked. Lost if the site restarts meanwhile; the
+ * nightly scan is what covers that.
+ */
+async function checkListed(folders: string[], expected: string[]): Promise<void> {
+  if (expected.length === 0) return;
+  beingChecked.add(folders);
+  try {
+    const missing = await waitForListing(expected, {
+      listedPaths,
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      now: Date.now,
+    });
+    if (missing.length === 0) return;
+    const turn = fallback.then(() => readWholeLibraryFor(missing));
+    fallback = turn.catch(() => {});
+    await turn;
+  } finally {
+    beingChecked.delete(folders);
+  }
+}
+
+async function readWholeLibraryFor(files: string[]): Promise<void> {
+  // An earlier fallback, or the nightly scan, may have brought them in.
+  const before = await listedPaths();
+  const missing = files.filter((path) => !before.has(path) && existsSync(path));
+  if (missing.length === 0) return;
+  await assertLibraryDrivePresent();
+
+  const asked = [...beingChecked].flat();
+  const { held } = holdEverythingElse([env.mediaLibraryPath], asked, await listKnownMediaPaths());
+  console.warn(
+    `[library-scan] ${missing.length} new file(s) still not listed after a folder scan (${missing[0]}); ` +
+      `reading the whole library; held back ${held} other new file(s)`,
+  );
+  await refreshLibrary();
+  holdAdminMoviesForScan();
+  invalidateLibraryIndex();
+  // Waits for the scan to end, ends the hold on the listing, groups episodes.
+  await (await import("./series-autogroup")).autoGroupAfterScan();
+
+  const after = await listedPaths();
+  const still = missing.filter((path) => !after.has(path));
+  // A read that broke off says nothing about the files it did not reach.
+  const { lastResult } = await getLibraryScanStatus();
+  if (lastResult === "Completed") for (const path of still) neverListed.add(path);
+  console.log(
+    `[library-scan] whole library read: ${missing.length - still.length} of ${missing.length} now listed` +
+      (still.length > 0 ? `; still missing: ${still.slice(0, 5).join(" | ")}` : ""),
+  );
 }
 
 /**
