@@ -3,7 +3,7 @@
 import { useState } from "react";
 
 import { adminApi } from "@/lib/admin/client-api";
-import { daysUntil } from "@/lib/admin/library-rows";
+import { daysUntil, formatGB } from "@/lib/admin/library-rows";
 
 import { useToasts } from "../Toasts";
 
@@ -20,6 +20,20 @@ export interface Removal {
   file?: boolean;
   titles: number;
   deleteAt: number;
+  /** All it takes up on the drive, and what its own deletion gives back. Null when the drive could not be read. */
+  bytes?: number | null;
+  freesBytes?: number | null;
+  /** No longer on the drive: deleted or moved by hand. */
+  gone?: boolean;
+  /** The run that deletes it, a day or two after deleteAt. */
+  goesAt?: number | null;
+}
+
+export interface RemovalsOverview {
+  removals: Removal[];
+  drive?: { freeBytes: number; totalBytes: number } | null;
+  projection?: Array<{ at: number; items: number; freedBytes: number; freeAfter: number }>;
+  paused?: boolean;
 }
 
 const DAYS_WRONG = "Days must be a whole number from 1 to 3650.";
@@ -62,18 +76,94 @@ const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 const parentOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
+const dateOf = (at: number) =>
+  new Date(at).toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    ...(new Date(at).getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }),
+  });
+
+/** The drive now, and its free space after each night that deletes something. */
+function DriveSpace({ drive, projection = [], paused }: Omit<RemovalsOverview, "removals">) {
+  if (!drive) return <p className="adm-ds-note">The drive could not be read, so its space is not known.</p>;
+  const { freeBytes, totalBytes } = drive;
+  const end = projection.at(-1)?.freeAfter ?? freeBytes;
+  const going = end - freeBytes;
+  const pct = (n: number) => `${(100 * n) / totalBytes}%`;
+  return (
+    <div className="adm-ds">
+      <div className="adm-ds-figures">
+        <span>
+          <b>{formatGB(freeBytes)}</b> free now, of {formatGB(totalBytes)}
+        </span>
+        {projection.length ? (
+          <span>
+            <b>{formatGB(end)}</b> free by {dateOf(projection.at(-1)!.at)}
+          </span>
+        ) : null}
+      </div>
+      <div
+        className="adm-ds-bar"
+        role="img"
+        aria-label={`${formatGB(totalBytes - end)} staying, ${formatGB(going)} marked to delete, ${formatGB(freeBytes)} free`}
+      >
+        <span className="staying" style={{ width: pct(totalBytes - end) }} title={`Staying: ${formatGB(totalBytes - end)}`} />
+        {going > 0 ? <span className="going" style={{ width: pct(going) }} title={`Marked to delete: ${formatGB(going)}`} /> : null}
+      </div>
+      <div className="adm-ds-key">
+        <span className="staying">Staying {formatGB(totalBytes - end)}</span>
+        {going > 0 ? <span className="going">Marked to delete {formatGB(going)}</span> : null}
+        <span className="free">Free {formatGB(freeBytes)}</span>
+      </div>
+      {paused ? <p className="adm-ds-note">The job that deletes is switched off (Worker tab), so nothing marked will go until it is on.</p> : null}
+      {projection.length ? (
+        <>
+          <div className="adm-ds-dates">
+            <table>
+              <thead>
+                <tr>
+                  <th>Space back on</th>
+                  <th>Deleted</th>
+                  <th>Frees</th>
+                  <th>Free then</th>
+                </tr>
+              </thead>
+              <tbody>
+                {projection.map((s) => (
+                  <tr key={s.at}>
+                    <td>{dateOf(s.at)}</td>
+                    <td>{plural(s.items, "item")}</td>
+                    <td>+{formatGB(s.freedBytes)}</td>
+                    <td>{formatGB(s.freeAfter)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="adm-ds-note">
+            Files go a day or two after their days run out: one night finds them due, the next deletes them, and a night is put off
+            while someone is watching. Anything you add to the drive meanwhile comes off these figures.
+          </p>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
 export function LeavingPanel({
   open,
   onClose,
-  removals,
+  overview,
   reload,
 }: {
   open: boolean;
   onClose: () => void;
-  removals: Removal[];
+  overview: RemovalsOverview;
   reload: () => Promise<void>;
 }) {
   const { show, offerUndo } = useToasts();
+  const { removals } = overview;
+  const [biggest, setBiggest] = useState(false);
   const [search, setSearch] = useState("");
   const [ticked, setTicked] = useState<Record<string, boolean>>({});
   const [days, setDays] = useState("30");
@@ -83,6 +173,7 @@ export function LeavingPanel({
 
   const q = search.trim().toLowerCase();
   const shown = removals.filter((r) => r.folder.toLowerCase().includes(q));
+  if (biggest) shown.sort((a, b) => (b.freesBytes ?? 0) - (a.freesBytes ?? 0));
   // Only what is on screen: a tick hidden by the search must not be acted on.
   const chosen = shown.filter((r) => ticked[r.folder]);
 
@@ -125,10 +216,15 @@ export function LeavingPanel({
       <div className="adm-fp-head">
         <strong>Marked to delete</strong>
         <input type="text" placeholder="Search…" aria-label="Search what is marked" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <select aria-label="Order" value={biggest ? "size" : "date"} onChange={(e) => setBiggest(e.target.value === "size")}>
+          <option value="date">Soonest first</option>
+          <option value="size">Frees most first</option>
+        </select>
         <button type="button" className="secondary" onClick={onClose}>
           Close
         </button>
       </div>
+      <DriveSpace {...overview} />
       {removals.length ? (
         <div className="adm-fp-head">
           <label className="adm-fp-mark">
@@ -140,7 +236,7 @@ export function LeavingPanel({
             All shown
           </label>
           <span className="adm-fp-mark">
-            Delete {chosen.length ? plural(chosen.length, "ticked item") : "the ticked"} in
+            Delete {chosen.length ? `${plural(chosen.length, "ticked item")} (${formatGB(chosen.reduce((n, r) => n + (r.freesBytes ?? 0), 0))})` : "the ticked"} in
             <input className="adm-fp-days" inputMode="numeric" maxLength={4} aria-label="Days for the ticked items" value={days} onChange={(e) => setDays(e.target.value)} />
             days
             <button
@@ -178,11 +274,15 @@ export function LeavingPanel({
                   {[
                     parentOf(r.folder),
                     r.file ? "one film" : `folder, ${plural(r.titles, "title")}`,
+                    r.gone ? "not on the drive any more" : r.goesAt && !above ? `space back ${dateOf(r.goesAt)}` : "",
                     above ? `goes sooner, with “${nameOf(above.folder)}”` : "",
                   ]
                     .filter(Boolean)
                     .join(" · ")}
                 </span>
+              </span>
+              <span className="adm-fp-size" title={r.bytes != null && r.freesBytes !== r.bytes ? `${formatGB(r.bytes)} in all; the rest goes with something else marked` : "What deleting it frees"}>
+                {r.freesBytes == null ? "—" : formatGB(r.freesBytes)}
               </span>
               <span className="adm-fp-mark">
                 Deleted in

@@ -539,6 +539,13 @@ export function daysUntil(at: number, now: number): number {
   return Math.max(0, Math.ceil((at - now) / 86_400_000));
 }
 
+/** In GB however large, so a drive's free space can be seen to change by one film: "1,524 GB", "6.3 GB", "340 MB". Same GB as formatBytes. */
+export function formatGB(bytes: number): string {
+  const gb = bytes / 1024 ** 3;
+  if (gb >= 10) return `${Math.round(gb).toLocaleString("en-US")} GB`;
+  return gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`;
+}
+
 /** Release-tag noise stripped, so Identify's search box starts with a plausible title instead of a raw filename. */
 export function guessSearchName(name: string): string {
   return name

@@ -536,6 +536,56 @@
   font-size: 0.75rem;
   text-align: center;
 }
+.adm-fp-size {
+  flex: 0 0 64px;
+  text-align: right;
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+.adm .adm-fp-row .hint { margin: 0; }
+.adm .adm-folders > .hint { margin-top: 8px; }
+.adm-ds { margin: 4px 0 14px; font-size: 0.85rem; }
+.adm-ds-figures { display: flex; flex-wrap: wrap; gap: 4px 24px; }
+.adm-ds-figures b { font-size: 1.25rem; }
+.adm-ds-bar {
+  display: flex;
+  gap: 2px;
+  height: 12px;
+  margin: 8px 0 6px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+.adm-ds-bar { box-shadow: inset 0 0 0 1px var(--border); }
+.adm-ds-bar .staying { background: var(--muted); }
+.adm-ds-bar .going { background: var(--warm); min-width: 3px; }
+.adm-ds-key { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--muted); }
+.adm-ds-key span::before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 6px;
+  border-radius: 2px;
+  background: var(--surface-2);
+  border: 1px solid var(--muted);
+}
+.adm-ds-key .staying::before { background: var(--muted); }
+.adm-ds-key .going::before { background: var(--warm); border-color: var(--warm); }
+.adm-ds-dates { max-height: 220px; overflow-y: auto; margin-top: 10px; }
+.adm-ds-dates table { width: auto; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.adm-ds-dates th,
+.adm-ds-dates td { padding: 4px 20px 4px 0; text-align: right; border-bottom: 1px solid var(--border); }
+.adm-ds-dates th { font-weight: 500; color: var(--muted); }
+.adm-ds-dates :is(th, td):first-child { text-align: left; }
+.adm-ds-note { margin: 8px 0 0; color: var(--muted); font-size: 0.78rem; }
+@media (max-width: 640px) {
+  .adm-fp-row { flex-wrap: wrap; }
+  .adm-fp-row > .adm-fp-name { flex: 1 1 50% !important; }
+  .adm-ds-dates table { width: 100%; font-size: 12px; }
+  .adm-ds-dates th,
+  .adm-ds-dates td { padding-right: 6px; white-space: nowrap; letter-spacing: normal; }
+}
 .adm .adm-fp-where {
   display: block;
   margin: 0;

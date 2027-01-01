@@ -7,8 +7,23 @@ import { getAdminMovies, invalidateAdminMovies } from "./admin-library-cache";
 import { invalidate } from "./cache";
 import { asRow, asRows, getDb } from "./db";
 import { env } from "./env";
-import { daysLeft, filesGoingWith, isRemovablePath, isVideoFile, leavingAt, LEAVING_DAYS, type RemovalMark } from "./leaving-soon";
+import { nextRunAt } from "./job-schedule";
+import {
+  CONFIRM_GAP_MS,
+  daysLeft,
+  filesGoingWith,
+  freedByEach,
+  goesAt,
+  isRemovablePath,
+  isVideoFile,
+  leavingAt,
+  LEAVING_DAYS,
+  projectSpace,
+  type RemovalMark,
+  type SpaceStep,
+} from "./leaving-soon";
 import { getGroup, getGroupedPathMap } from "./library-curation";
+import { forgetLibrarySizes, getDriveSpace, getLibrarySizes } from "./library-sizes";
 import { addPickItem, deletePickItem, getPick, LEAVING_PICK_ID, listPickItems } from "./picks";
 
 /**
@@ -31,7 +46,6 @@ import { addPickItem, deletePickItem, getPick, LEAVING_PICK_ID, listPickItems } 
  */
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const CONFIRM_GAP_MS = 20 * 60 * 60 * 1000;
 
 interface RemovalRow {
   path: string;
@@ -77,23 +91,71 @@ export interface FolderRemoval {
   deleteAt: number;
   /** Films and episodes the library holds inside it now (a file is itself one). */
   titles: number;
+  /** All it takes up on the drive. Null when that could not be read. */
+  bytes: number | null;
+  /** Marked, but no longer on the drive: deleted or moved by hand. */
+  gone: boolean;
+  /** What its own deletion gives back: less than `bytes`, or nothing, when something marked inside or above it goes first. */
+  freesBytes: number | null;
+  /** The run that will delete it, a day or two after deleteAt. Null while that job is paused. */
+  goesAt: number | null;
+}
+
+export interface RemovalsOverview {
+  removals: FolderRemoval[];
+  drive: { freeBytes: number; totalBytes: number } | null;
+  /** Free space after each run that deletes something. Empty when the drive cannot be read or the job is paused. */
+  projection: SpaceStep[];
+  /** The job that deletes is switched off, so nothing marked will go. */
+  paused: boolean;
 }
 
 const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 const underLibrary = (path: string) => path.slice(env.mediaLibraryPath.replace(/\/+$/, "").length + 1);
 
-export async function listFolderRemovals(): Promise<FolderRemoval[]> {
+export async function getRemovalsOverview(): Promise<RemovalsOverview> {
   const rows = activeRows();
-  if (rows.length === 0) return [];
-  const all = await getAdminMovies().catch(() => []);
-  return rows.map((r) => ({
+  // Loaded here: the scheduler's job list reaches back to this file.
+  const { getJob, scheduleOf } = await import("./scheduler");
+  const job = getJob("builtin-folder-removals");
+  const paused = !job || job.enabled !== 1;
+  const [all, sizes, drive] = await Promise.all([
+    rows.length ? getAdminMovies().catch(() => []) : [],
+    rows.length ? getLibrarySizes() : null,
+    getDriveSpace(),
+  ]);
+
+  const now = Date.now();
+  const goes = rows.map((r) =>
+    paused ? null : goesAt({ deleteAt: r.delete_at, dueSeenAt: r.due_seen_at }, now, (after) => nextRunAt(scheduleOf(job), after)),
+  );
+  const bytes = rows.map((r) => sizes?.of(r.path) ?? null);
+  const frees = freedByEach(rows.map((r, i) => ({ path: r.path, at: goes[i] ?? r.delete_at, bytes: bytes[i] ?? 0 })));
+
+  const removals = rows.map((r, i) => ({
     folder: underLibrary(r.path),
     // By name, unless films are inside it: download folders are sometimes called "Film.mkv".
     file: isVideoFile(baseName(r.path)) && !all.some((m) => m.Path?.startsWith(r.path + "/")),
     markedAt: r.marked_at,
     deleteAt: r.delete_at,
     titles: all.filter((m) => m.Path === r.path || m.Path?.startsWith(r.path + "/")).length,
+    bytes: bytes[i]!,
+    gone: sizes !== null && bytes[i] === null,
+    freesBytes: bytes[i] === null ? null : frees[i]!,
+    goesAt: goes[i]!,
   }));
+  return {
+    removals,
+    drive,
+    projection:
+      drive && sizes && !paused
+        ? projectSpace(
+            drive.freeBytes,
+            rows.flatMap((_, i) => (bytes[i] === null ? [] : [{ at: goes[i]!, freedBytes: frees[i]! }])),
+          )
+        : [],
+    paused,
+  };
 }
 
 /**
@@ -398,6 +460,7 @@ export async function runFolderRemovals(): Promise<RemovalRun> {
       .then((m) => m.readOnly(parents, []))
       .catch((error) => console.error("[folder-removals] re-read after deletion failed:", error));
     invalidateAdminMovies();
+    forgetLibrarySizes();
     invalidate("all-movies");
     await syncLeavingPick("deleted").catch((error) => console.error("[folder-removals] leaving pick not updated:", error));
   }

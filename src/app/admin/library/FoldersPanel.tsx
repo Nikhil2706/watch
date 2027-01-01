@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { adminApi } from "@/lib/admin/client-api";
-import { daysUntil } from "@/lib/admin/library-rows";
+import { daysUntil, formatGB } from "@/lib/admin/library-rows";
 
 import { useToasts } from "../Toasts";
 import { DaysBox } from "./LeavingPanel";
@@ -34,13 +34,15 @@ interface Folder {
   marked?: boolean;
   /** Its own mark's date; leavesAt is sooner when a folder above goes first. */
   deleteAt?: number | null;
+  /** What deleting it would free. */
+  bytes?: number | null;
   leavesAt?: number | null;
   /** A film directly in the folder, listed after its folders: it can be marked, not scanned or opened. */
   video?: boolean;
 }
 interface Level {
   folders?: Folder[];
-  videos?: Array<Pick<Folder, "path" | "name" | "marked" | "deleteAt" | "leavesAt">>;
+  videos?: Array<Pick<Folder, "path" | "name" | "marked" | "deleteAt" | "bytes" | "leavesAt">>;
 }
 /** One level as the tree lists it: its folders, then the films in it. */
 const rowsOf = (d: Level): Folder[] => [
@@ -271,6 +273,7 @@ export function FoldersPanel({
           )}
           <span className="adm-fp-name">{f.name}</span>
           <span className="hint">{f.video ? "" : bits.join(" · ") || "empty"}</span>
+          <span className="adm-fp-size" title="What deleting it frees">{f.bytes == null ? "" : formatGB(f.bytes)}</span>
           {f.marked ? (
             <span className="adm-fp-mark">
               Deleted in

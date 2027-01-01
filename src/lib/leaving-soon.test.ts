@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { daysLeft, filesGoingWith, isRemovablePath, isVideoFile, leavingAt, leavingLabel, parseLeavingDays } from "./leaving-soon.ts";
+import { daysLeft, filesGoingWith, isRemovablePath, isVideoFile, leavingAt, leavingLabel, parseLeavingDays, freedByEach, goesAt, projectSpace } from "./leaving-soon.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -80,4 +80,35 @@ test("a custom number of days is a whole number from 1 to ten years", () => {
   assert.equal(parseLeavingDays(1), 1);
   assert.equal(parseLeavingDays(90), 90);
   for (const bad of [0, -5, 1.5, 3651, NaN, Infinity, "90", "", null, undefined]) assert.equal(parseLeavingDays(bad), null);
+});
+
+test("space comes back on the run after the one that finds it due", () => {
+  const H = 3_600_000;
+  const daily = (after: number) => (Math.floor(after / (24 * H)) + 1) * 24 * H;
+  assert.equal(goesAt({ deleteAt: 30 * H, dueSeenAt: null }, 0, daily), 72 * H);
+  // Seen at the last run: the next one deletes it.
+  assert.equal(goesAt({ deleteAt: 30 * H, dueSeenAt: 48 * H }, 50 * H, daily), 72 * H);
+  // Run by hand late in the day: the next run is too soon after, so the one after that.
+  assert.equal(goesAt({ deleteAt: 30 * H, dueSeenAt: 60 * H }, 61 * H, daily), 96 * H);
+  // Long overdue and never seen (the job was paused).
+  assert.equal(goesAt({ deleteAt: 1, dueSeenAt: null }, 50 * H, daily), 96 * H);
+});
+
+test("a file marked inside a marked folder is counted once", () => {
+  const A = (at: number) => ({ path: "/m/A", at, bytes: 100 });
+  const B = (at: number) => ({ path: "/m/A/B", at, bytes: 30 });
+  const C = (at: number) => ({ path: "/m/A/B/c.mkv", at, bytes: 10 });
+  assert.deepEqual(freedByEach([A(5), B(3), C(1)]), [70, 20, 10]);
+  assert.deepEqual(freedByEach([A(1), B(3), C(5)]), [100, 0, 0]);
+  assert.deepEqual(freedByEach([A(3), B(5), C(1)]), [90, 0, 10]);
+  assert.deepEqual(freedByEach([C(1), B(1), A(1)]), [0, 0, 100]);
+  assert.deepEqual(freedByEach([A(1), { path: "/m/AB", at: 1, bytes: 7 }]), [100, 7]);
+});
+
+test("free space adds up run by run", () => {
+  assert.deepEqual(projectSpace(50, [{ at: 9, freedBytes: 5 }, { at: 2, freedBytes: 1 }, { at: 9, freedBytes: 4 }]), [
+    { at: 2, items: 1, freedBytes: 1, freeAfter: 51 },
+    { at: 9, items: 2, freedBytes: 9, freeAfter: 60 },
+  ]);
+  assert.deepEqual(projectSpace(50, []), []);
 });

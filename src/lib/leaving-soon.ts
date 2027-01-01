@@ -97,3 +97,58 @@ export function filesGoingWith(video: string, names: readonly string[]): string[
   const companions = new Set([video, ...sidecars].map((n) => `._${n}`));
   return [...sidecars, ...names.filter((n) => companions.has(n))];
 }
+
+/** A folder is deleted only by a run at least this long after the one that first saw it due. */
+export const CONFIRM_GAP_MS = 20 * 60 * 60 * 1000;
+
+/**
+ * When something due at `deleteAt` really goes, which is when its space comes
+ * back: not on the date, but on the run after the one that first finds it due.
+ * `nextRun` gives the first run after a moment.
+ */
+export function goesAt(mark: { deleteAt: number; dueSeenAt: number | null }, now: number, nextRun: (after: number) => number): number {
+  const seen = mark.dueSeenAt ?? nextRun(Math.max(mark.deleteAt, now));
+  let run = nextRun(Math.max(seen, now));
+  while (run - seen < CONFIRM_GAP_MS) run = nextRun(run);
+  return run;
+}
+
+/**
+ * What each mark gives back when its turn comes, in the order given. Marks can
+ * sit inside one another, and the same file must not be counted twice: one
+ * inside a folder that goes first (or on the same run) gives nothing of its
+ * own, and a folder gives only what is left in it by then.
+ */
+export function freedByEach(marks: ReadonlyArray<{ path: string; at: number; bytes: number }>): number[] {
+  const freed = new Map<string, number>();
+  // Soonest first, and a folder before what is in it.
+  for (const m of [...marks].sort((a, b) => a.at - b.at || a.path.length - b.path.length)) {
+    const goneWithAbove = [...freed.keys()].some((p) => p !== m.path && isWithin(m.path, p));
+    const goneAlready = [...freed].reduce((n, [p, bytes]) => (isWithin(p, m.path) ? n + bytes : n), 0);
+    freed.set(m.path, goneWithAbove ? 0 : Math.max(0, m.bytes - goneAlready));
+  }
+  return marks.map((m) => freed.get(m.path) ?? 0);
+}
+
+export interface SpaceStep {
+  at: number;
+  items: number;
+  freedBytes: number;
+  /** Free on the drive once it is done, if nothing else is added or removed. */
+  freeAfter: number;
+}
+
+/** The drive's free space after each run that deletes something, soonest first. */
+export function projectSpace(freeBytes: number, goes: ReadonlyArray<{ at: number; freedBytes: number }>): SpaceStep[] {
+  const steps = new Map<number, SpaceStep>();
+  for (const g of goes) {
+    const step = steps.get(g.at) ?? { at: g.at, items: 0, freedBytes: 0, freeAfter: 0 };
+    step.items += 1;
+    step.freedBytes += g.freedBytes;
+    steps.set(g.at, step);
+  }
+  let free = freeBytes;
+  return [...steps.values()]
+    .sort((a, b) => a.at - b.at)
+    .map((s) => ({ ...s, freeAfter: (free += s.freedBytes) }));
+}

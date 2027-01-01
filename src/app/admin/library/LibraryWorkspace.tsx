@@ -34,7 +34,7 @@ import {
 import { useToasts } from "../Toasts";
 import { FilmPane, ShowPane } from "./Panes";
 import { FoldersPanel, type ScanState } from "./FoldersPanel";
-import { LeavingPanel, type Removal } from "./LeavingPanel";
+import { LeavingPanel, type RemovalsOverview } from "./LeavingPanel";
 import { FolderMatches, FranchisesView, HistoryView, type FolderMatchesHandle } from "./LibraryViews";
 import { Thumb } from "./Thumb";
 
@@ -78,10 +78,10 @@ export function LibraryWorkspace() {
   const [detailOpen, setDetailOpen] = useState(false);
   const [foldersOpen, setFoldersOpen] = useState(false);
   const [leavingOpen, setLeavingOpen] = useState(false);
-  const [removals, setRemovals] = useState<Removal[]>([]);
+  const [leaving, setLeaving] = useState<RemovalsOverview>({ removals: [] });
   const loadRemovals = useCallback(async () => {
     try {
-      setRemovals((await adminApi<{ removals: Removal[] }>("/api/admin/library/removals")).removals ?? []);
+      setLeaving(await adminApi<RemovalsOverview>("/api/admin/library/removals"));
     } catch {
       /* the library works without it */
     }
@@ -445,7 +445,7 @@ export function LibraryWorkspace() {
             void loadRemovals();
           }}
         >
-          Marked to delete{removals.length ? ` (${removals.length})` : ""}
+          Marked to delete{leaving.removals.length ? ` (${leaving.removals.length})` : ""}
         </button>
         <button
           type="button"
@@ -518,7 +518,7 @@ export function LibraryWorkspace() {
         onMarked={loadRemovals}
       />
 
-      <LeavingPanel open={leavingOpen} onClose={() => setLeavingOpen(false)} removals={removals} reload={loadRemovals} />
+      <LeavingPanel open={leavingOpen} onClose={() => setLeavingOpen(false)} overview={leaving} reload={loadRemovals} />
 
       <div ref={splitRef} className={`adm-split${detailOpen ? " detail-open" : ""}`}>
         <button type="button" className="secondary adm-back" onClick={backToList}>
