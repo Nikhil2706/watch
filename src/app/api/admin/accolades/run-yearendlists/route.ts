@@ -1,6 +1,7 @@
 import { requireAdmin } from "@/lib/admin-auth";
 import { optionalInt, readJsonBody, ValidationError } from "@/lib/validation";
 import { runYearendlistsScrape } from "@/lib/scraping/yearendlists";
+import { yearendlistsYear } from "@/lib/scraping/yearendlists-parse";
 import { createScrapeJob, markScrapeJobDone, markScrapeJobFailed } from "@/lib/scraping/jobs";
 
 export const runtime = "nodejs";
@@ -10,7 +11,7 @@ const NO_STORE = { "Cache-Control": "no-store" } as const;
 
 /**
  * POST /api/admin/accolades/run-yearendlists
- *   { year? } — defaults to the current year.
+ *   { year? } — defaults to the year whose lists are coming out (last year's until March).
  *
  * Runs synchronously: discovering + fetching a year's movie lists is a
  * couple dozen politely-spaced requests, on the order of a minute, not
@@ -23,12 +24,12 @@ export async function POST(request: Request): Promise<Response> {
   let year: number;
   try {
     const body = await readJsonBody(request);
-    year = optionalInt(body, "year") ?? new Date().getFullYear();
+    year = optionalInt(body, "year") ?? yearendlistsYear();
   } catch (error) {
     if (error instanceof ValidationError) {
       return Response.json({ error: "invalid_request", message: error.message }, { status: 400, headers: NO_STORE });
     }
-    year = new Date().getFullYear();
+    year = yearendlistsYear();
   }
 
   const job = createScrapeJob("yearendlists");
@@ -42,7 +43,7 @@ export async function POST(request: Request): Promise<Response> {
     markScrapeJobFailed(job.id, message);
     console.error("[admin/accolades/run-yearendlists] failed:", error);
     return Response.json(
-      { error: "internal_error", message: "The yearendlists.com run failed." },
+      { error: "internal_error", message: `The yearendlists.com run failed: ${message}` },
       { status: 500, headers: NO_STORE },
     );
   }

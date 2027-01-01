@@ -29,12 +29,18 @@ interface Book {
 }
 
 /** Where the writing comes from: web sources to switch on or off, lists to fetch, and uploaded books. */
+/** The year whose lists are coming out: until March, still last year's (as yearendlistsYear() on the server). */
+function listsYear(): number {
+  const now = new Date();
+  return now.getMonth() < 2 ? now.getFullYear() - 1 : now.getFullYear();
+}
+
 export function Sources({ film, onSaved }: { film: { imdbId: string; name: string } | null; onSaved: () => void }) {
   const { show } = useToasts();
   const [sources, setSources] = useState<Source[] | null>(null);
   const [books, setBooks] = useState<Book[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [year, setYear] = useState(String(new Date().getFullYear()));
+  const [year, setYear] = useState(String(listsYear()));
   const [preset, setPreset] = useState(Object.keys(WIKI_LIST_PRESETS)[0]!);
   const [wikiStatus, setWikiStatus] = useState("");
   const [reading, setReading] = useState<string | null>(null);
@@ -73,7 +79,7 @@ export function Sources({ film, onSaved }: { film: { imdbId: string; name: strin
     run("yearend", async () => {
       const r = await adminApi<{ entriesFound: number; listsProcessed: number; matchedCount: number }>("/api/admin/accolades/run-yearendlists", {
         method: "POST",
-        body: { year: Number(year) || new Date().getFullYear() },
+        body: { year: Number(year) || listsYear() },
       });
       show("ok", `Found ${r.entriesFound} entries across ${r.listsProcessed} lists (${r.matchedCount} matched).`);
     });

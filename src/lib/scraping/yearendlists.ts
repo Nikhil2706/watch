@@ -1,9 +1,8 @@
 import "server-only";
 
-import * as cheerio from "cheerio";
-
 import { logEvent, recordExternalApiCall } from "../events";
 import { upsertScrapedArticle, withoutStoredUrls, type FilmMentionInput } from "./articles";
+import { looksUnreadable, parseCategoryPage, parseListPage } from "./yearendlists-parse";
 
 /**
  * yearendlists.com — an index of OTHER publications' year-end film lists
@@ -24,6 +23,9 @@ const USER_AGENT = "jellyfin-gate-curation/1.0 (self-hosted personal media libra
 // Politeness: this is a small, single-maintainer site with no paid infra
 // behind it (the site's own footer says as much) — space requests out.
 const REQUEST_DELAY_MS = 1200;
+// Only a stop for a next-page link that never ends: a full year runs past 13
+// pages of 24 lists.
+const MAX_PAGES = 60;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -58,13 +60,9 @@ async function fetchHtml(path: string): Promise<string | null> {
 
 /**
  * Discovers list-page URLs from a year's movies category, following
- * pagination up to maxPages. Scoped to `.graphical-posts .graphical-post`
- * specifically — the category page also carries a site-wide nav widget and
- * a cross-category "other lists" sidebar that link to non-movie lists
- * (books, albums), and a looser `a[href^="/2025/"]` selector picks those up
- * too.
+ * pagination up to maxPages.
  */
-export async function discoverYearendlistsUrls(year: number, maxPages = 12): Promise<string[]> {
+export async function discoverYearendlistsUrls(year: number, maxPages = MAX_PAGES): Promise<string[]> {
   const urls = new Set<string>();
   let path: string | null = `/category/${year}-movies`;
   let page = 0;
@@ -72,46 +70,14 @@ export async function discoverYearendlistsUrls(year: number, maxPages = 12): Pro
   while (path && page < maxPages) {
     const html = await fetchHtml(path);
     if (!html) break;
-    const $ = cheerio.load(html);
-
-    $(".graphical-posts .graphical-post a[href^='/']").each((_, el) => {
-      const href = $(el).attr("href");
-      if (href) urls.add(href);
-    });
-
-    const next = $("a.pagination-icon-link[rel='next']").attr("href");
-    path = next ?? null;
+    const found = parseCategoryPage(html);
+    for (const url of found.urls) urls.add(url);
+    path = found.next;
     page++;
     if (path) await sleep(REQUEST_DELAY_MS);
   }
 
   return [...urls];
-}
-
-export interface ParsedListEntry {
-  rank: number;
-  title: string;
-}
-
-export interface ParsedList {
-  listTitle: string;
-  entries: ParsedListEntry[];
-}
-
-export function parseListPage(html: string): ParsedList | null {
-  const $ = cheerio.load(html);
-  const listTitle = $(".post-header h2").first().text().trim();
-  if (!listTitle) return null;
-
-  const entries: ParsedListEntry[] = [];
-  $("ol > li[value]").each((_, li) => {
-    const $li = $(li);
-    const rank = Number($li.attr("value"));
-    const title = $li.find(".book-title a").first().text().trim();
-    if (Number.isFinite(rank) && title) entries.push({ rank, title });
-  });
-
-  return entries.length > 0 ? { listTitle, entries } : null;
 }
 
 export interface YearendlistsRunResult {
@@ -128,9 +94,8 @@ export interface YearendlistsRunResult {
  * scraped_articles row (url = the list's own page), so re-running is a
  * normal upsert per list, not a giant merge.
  */
-export async function runYearendlistsScrape(year: number, maxPages = 12): Promise<YearendlistsRunResult> {
-  // A year's category runs to three pages of 25; the old cap of 3 pages was
-  // the whole of most years and one page short of the fullest. A published
+export async function runYearendlistsScrape(year: number, maxPages = MAX_PAGES): Promise<YearendlistsRunResult> {
+  // A published
   // list does not change, so one already stored is not fetched again — see
   // withoutStoredUrls() for what re-saving it would cost.
   const discovered = await discoverYearendlistsUrls(year, maxPages);
@@ -139,6 +104,7 @@ export async function runYearendlistsScrape(year: number, maxPages = 12): Promis
   let listsProcessed = 0;
   let entriesFound = 0;
   let matchedCount = 0;
+  let unreadable = 0;
 
   for (const path of urls) {
     const html = await fetchHtml(path);
@@ -146,7 +112,10 @@ export async function runYearendlistsScrape(year: number, maxPages = 12): Promis
     if (!html) continue;
 
     const parsed = parseListPage(html);
-    if (!parsed) continue;
+    if (!parsed) {
+      if (looksUnreadable(html)) unreadable++;
+      continue;
+    }
 
     const mentions: FilmMentionInput[] = parsed.entries.map((e) => ({
       rawTitle: e.title,
@@ -170,6 +139,12 @@ export async function runYearendlistsScrape(year: number, maxPages = 12): Promis
     listsProcessed++;
     entriesFound += parsed.entries.length;
     matchedCount += result.matchedCount;
+  }
+
+  // One odd page is routine; none readable means the site changed its layout,
+  // and "0 found" would hide that.
+  if (unreadable > 0 && listsProcessed === 0 && unreadable >= 3) {
+    throw new Error(`Found ${urls.length} new lists for ${year} but could not read them: the site's pages have probably changed.`);
   }
 
   return { listsOnSite: discovered.length, listsProcessed, entriesFound, matchedCount };
