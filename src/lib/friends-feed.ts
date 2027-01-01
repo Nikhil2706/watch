@@ -41,6 +41,21 @@ export type ActivityEvent =
   | { kind: "rated"; userId: string; username: string; filmKey: string; at: number; score: number }
   | { kind: "reviewed"; userId: string; username: string; filmKey: string; at: number; text: string };
 
+/**
+ * The card a watch belongs to. Ratings and reviews are stored against a film's
+ * IMDb id while a watch is stored against the file, so a watch is keyed by the
+ * IMDb id wherever its file has one: keyed by file, watching a film and then
+ * rating it made two cards of the same film. `forImdb` is how the caller keys
+ * a rating of that id.
+ */
+export function watchKey(
+  watch: { itemId: string; groupId?: string | null; imdbId?: string | null },
+  forImdb: (imdbId: string) => string,
+): string {
+  if (watch.groupId) return `group:${watch.groupId}`;
+  return watch.imdbId ? forImdb(watch.imdbId) : `item:${watch.itemId}`;
+}
+
 /** One friend's part in a card: what they did with the film, newest first. */
 export interface FriendTake {
   userId: string;

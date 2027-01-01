@@ -1,7 +1,7 @@
 import "server-only";
 
 import { asRows, getDb } from "./db";
-import { friendsFeed, type ActivityEvent, type FriendsCard } from "./friends-feed";
+import { friendsFeed, watchKey, type ActivityEvent, type FriendsCard } from "./friends-feed";
 import { friendsSharingWith } from "./friends";
 import { listNowPlaying } from "./jellyfin";
 import { getGroupedPathMap, getGroupSeriesPoster } from "./library-curation";
@@ -33,7 +33,7 @@ export interface FriendsTile {
   latestEpisode?: boolean;
 }
 
-/** A film's key across watches, ratings and reviews: a show's episodes and its series id meet on the show. */
+/** How a rating or review finds its card: a show's episodes and its series id meet on the show. */
 function keys() {
   const showOfPath = getGroupedPathMap();
   const showOfSeriesImdb = new Map(
@@ -42,10 +42,6 @@ function keys() {
     ).map((r) => [r.imdb_id, r.group_id]),
   );
   return {
-    forWatch(itemId: string, path: string | null): string {
-      const show = path ? showOfPath.get(path) : undefined;
-      return show ? `group:${show.groupId}` : `item:${itemId}`;
-    },
     forImdb(imdbId: string): string {
       const group = showOfSeriesImdb.get(imdbId);
       return group ? `group:${group}` : `imdb:${imdbId}`;
@@ -67,18 +63,27 @@ export async function friendsLately(session: ResolvedSession): Promise<FriendsTi
   const k = keys();
   const db = getDb();
 
+  // First, because a watch is matched to ratings by its file's IMDb id.
+  const listing = await getAllMovies(session);
+  const byId = new Map(listing.map((i) => [i.Id, i]));
+
   const events: ActivityEvent[] = [];
-  // Each show's episode watched last by any of these friends, for its card.
-  const latestEpisode = new Map<string, { itemId: string; at: number }>();
+  // The file watched last by any of these friends, per card: a show's card is
+  // on that episode, and a film with two copies on the copy they watched.
+  const lastWatched = new Map<string, { itemId: string; at: number }>();
   for (const r of asRows<{ user_id: string; item_id: string; path: string | null; watched_at: number }>(
     db
       .prepare(`SELECT user_id, item_id, path, watched_at FROM watch_log WHERE watched_at >= ? AND user_id IN (${placeholders(ids.length)})`)
       .all(since, ...ids),
   )) {
-    const filmKey = k.forWatch(r.item_id, r.path);
+    const groupId = r.path ? k.showOfPath.get(r.path)?.groupId : undefined;
+    const imdbId = byId.get(r.item_id)?.ProviderIds?.Imdb;
+    const filmKey = watchKey({ itemId: r.item_id, groupId, imdbId }, k.forImdb);
     events.push({ kind: "watched", userId: r.user_id, username: names.get(r.user_id)!, filmKey, at: r.watched_at });
-    const seen = latestEpisode.get(filmKey);
-    if (filmKey.startsWith("group:") && (!seen || r.watched_at > seen.at)) latestEpisode.set(filmKey, { itemId: r.item_id, at: r.watched_at });
+    // Not a file that only shares a show's IMDb id without being in the show.
+    if (filmKey.startsWith("group:") && !groupId) continue;
+    const seen = lastWatched.get(filmKey);
+    if (!seen || r.watched_at > seen.at) lastWatched.set(filmKey, { itemId: r.item_id, at: r.watched_at });
   }
   for (const r of asRows<{ user_id: string; imdb_id: string; score: number; updated_at: number }>(
     db
@@ -102,8 +107,6 @@ export async function friendsLately(session: ResolvedSession): Promise<FriendsTi
   const cards = friendsFeed(events, LATELY_CARDS * 3);
   if (!cards.length) return [];
 
-  const listing = await getAllMovies(session);
-  const byId = new Map(listing.map((i) => [i.Id, i]));
   const byImdb = new Map<string, MediaItem>();
   const firstOfShow = new Map<string, MediaItem>();
   for (const item of listing) {
@@ -116,10 +119,10 @@ export async function friendsLately(session: ResolvedSession): Promise<FriendsTi
   const tiles: FriendsTile[] = [];
   for (const card of cards) {
     const [kind, id] = [card.filmKey.slice(0, card.filmKey.indexOf(":")), card.filmKey.slice(card.filmKey.indexOf(":") + 1)];
+    const watched = byId.get(lastWatched.get(card.filmKey)?.itemId ?? "");
     if (kind === "group") {
       // The episode last watched, when the viewer can open it; the show's
       // first otherwise (a show only rated or reviewed has no episode).
-      const watched = byId.get(latestEpisode.get(card.filmKey)?.itemId ?? "");
       const item = watched ?? firstOfShow.get(id);
       if (!item) continue;
       const show = k.showOfPath.get(item.Path!)!;
@@ -132,7 +135,7 @@ export async function friendsLately(session: ResolvedSession): Promise<FriendsTi
         ...(watched ? { latestEpisode: true } : {}),
       });
     } else {
-      const item = kind === "item" ? byId.get(id) : byImdb.get(id);
+      const item = watched ?? byImdb.get(id);
       if (item) tiles.push({ item, card });
     }
     if (tiles.length >= LATELY_CARDS) break;

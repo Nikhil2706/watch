@@ -109,7 +109,13 @@ export default async function HomePage() {
   // One card per show, on the episode watched last (latest-per-show.ts): a
   // week of one series otherwise fills the whole row. /history keeps them all.
   const showOfPath = getGroupedPathMap();
-  const recent = latestPerShow(played, (i) => (i.Path ? showOfPath.get(i.Path)?.groupId : undefined), RECENTLY_WATCHED_ROW);
+  // And one per film: Jellyfin keeps "played" by IMDb id, so finishing a film
+  // the library has two copies of marks both, and both came up here.
+  const recent = latestPerShow(
+    played,
+    (i) => (i.Path ? showOfPath.get(i.Path)?.groupId : undefined) ?? i.ProviderIds?.Imdb,
+    RECENTLY_WATCHED_ROW,
+  );
 
   // Local, not from Jellyfin: these titles have been dropped into the watch
   // folder but are still being converted, so Jellyfin does not know about them.

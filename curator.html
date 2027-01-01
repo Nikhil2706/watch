@@ -76,8 +76,59 @@
   .fp-row.leaving .fp-name { color: #ffb3bc; }
   .fp-del { flex: 0 0 auto; padding: 3px 10px; font-size: 12px; }
   .fp-row.leaving .fp-del { border-color: #c8372d; color: #ffb3bc; }
-  .fp-leaving { margin: 0 0 10px; font-size: 13px; }
-  .fp-leaving b { color: #ffb3bc; }
+  .fp-mark { flex: 0 0 auto; font-size: 12px; white-space: nowrap; }
+  .fp-row .fp-days { width: 52px; padding: 3px 6px; margin: 0 2px; font-size: 12px; text-align: center; }
+  .fp-size {
+    flex: 0 0 64px;
+    text-align: right;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  .ds { margin: 4px 0 14px; font-size: 13px; }
+  .ds-figures { display: flex; flex-wrap: wrap; gap: 4px 24px; }
+  .ds-figures b { font-size: 1.25rem; }
+  .ds-bar {
+    display: flex;
+    gap: 2px;
+    height: 12px;
+    margin: 8px 0 6px;
+    border-radius: 4px;
+    overflow: hidden;
+    background: var(--surface-2);
+  }
+  .ds-bar { box-shadow: inset 0 0 0 1px var(--border); }
+  .ds-bar .staying { background: var(--muted); }
+  .ds-bar .going { background: var(--warm); min-width: 3px; }
+  .ds-key { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--muted); }
+  .ds-key span::before {
+    content: "";
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    margin-right: 6px;
+    border-radius: 2px;
+    background: var(--surface-2);
+    border: 1px solid var(--muted);
+  }
+  .ds-key .staying::before { background: var(--muted); }
+  .ds-key .going::before { background: var(--warm); border-color: var(--warm); }
+  .ds-dates { max-height: 220px; overflow-y: auto; margin-top: 10px; }
+  .ds-dates table { width: auto; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .ds-dates th,
+  .ds-dates td { padding: 4px 20px 4px 0; text-align: right; border-bottom: 1px solid var(--border); }
+  .ds-dates th { font-weight: 500; color: var(--muted); }
+  .ds-dates :is(th, td):first-child { text-align: left; }
+  .ds-note { margin: 8px 0 0; color: var(--muted); font-size: 12px; }
+  @media (max-width: 640px) {
+    .fp-row { flex-wrap: wrap; }
+    .fp-row > .fp-name { flex: 1 1 50% !important; }
+    .fp-row input.fp-days { width: 52px !important; flex: 0 0 52px; }
+    .ds-dates table { width: 100%; font-size: 12px; }
+    .ds-dates th,
+    .ds-dates td { padding-right: 6px; white-space: nowrap; letter-spacing: normal; }
+  }
+  .lv-where { display: block; color: var(--muted); font-size: 12px; }
+  .fp-row label { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; text-transform: none; letter-spacing: normal; }
   .fm-row { display: flex; gap: 12px; align-items: center; padding: 9px 0; border-top: 1px solid var(--border); }
   .fm-row img, .fm-row .fm-noimg { width: 40px; height: 60px; object-fit: cover; border-radius: 4px; background: var(--surface-2); flex: 0 0 auto; }
   .fm-what { flex: 1 1 auto; min-width: 0; font-size: 13px; }
@@ -991,6 +1042,7 @@
           </select>
           <button class="ghost" id="lwSelectAll">Select all shown</button>
           <button class="ghost" id="lwScan" title="The library's folders: scan the ones with new files, or mark folders to be deleted">Folders…</button>
+          <button class="ghost" id="lwLeavingOpen" title="Everything marked to be deleted, in one list: change the days, or keep it">Marked to delete</button>
           <button class="ghost" id="lwFolderMatch" title="Identify files nothing has matched, from the folders they are filed in">Match from folders</button>
           <button class="ghost" id="lwSuggestFeatures">Suggest special features</button>
           <span class="muted" id="lwScanAge"></span>
@@ -1003,6 +1055,8 @@
         <!-- Opened by Scan…: the library's own folders, to tick, instead of
              a box to type a path into. -->
         <div id="lwFolders" class="card" style="display:none"></div>
+        <!-- Everything marked to be deleted, wherever it is. -->
+        <div id="lwLeaving" class="card" style="display:none"></div>
         <!-- What the folders say unidentified files are, waiting for a yes
              or a no. Shown only when there is something to answer. -->
         <div id="lwMatches" class="card" style="display:none"></div>
@@ -4710,6 +4764,7 @@
       // know this feature exists.
       void sfLoad();
       void fmLoad();
+      void fpLoadRemovals();
       // A scan may be running already, started here earlier or by a job.
       if (!scanWatch.running && !scanWatch.timer) void lwScanCheck();
       lw.lastScanAt = data.lastScanAt || null;
@@ -4875,7 +4930,7 @@
    * it. Tick where the new files are and only those are re-read, which takes
    * seconds where the whole library takes minutes.
    */
-  var fp = { open: false, kids: {}, expanded: {}, checked: {}, busy: false, removals: [] };
+  var fp = { open: false, kids: {}, expanded: {}, checked: {}, busy: false, removals: [], overview: {} };
 
   /*
    * A whole-library scan, while it runs.
@@ -4981,7 +5036,7 @@
   function fpDays(at) { return Math.max(0, Math.ceil((at - Date.now()) / 86400000)); }
 
   function fpLoadRemovals() {
-    return api("/api/admin/library/removals").then(function (data) { fp.removals = data.removals || []; }).catch(function () {});
+    return api("/api/admin/library/removals").then(function (data) { fp.removals = data.removals || []; fp.overview = data; lvRender(); }).catch(function () {});
   }
 
   /** Every listed folder at or under `path`, to repaint after a mark without asking the server again. */
@@ -4989,12 +5044,15 @@
     Object.keys(fp.kids).forEach(function (k) { (fp.kids[k] || []).forEach(fn); });
   }
 
-  function fpToggleRemoval(path) {
+  /** One press marks or unmarks. With `days`, marks for that many days from now, changing the date of one already marked. */
+  function fpToggleRemoval(path, days) {
     var folder = null;
     fpEachFolder(function (f) { if (f.path === path) folder = f; });
     if (!folder) return;
-    var marking = !folder.marked;
-    api("/api/admin/library/removals", { method: "POST", body: { action: marking ? "mark" : "unmark", folder: path } })
+    var marking = days ? true : !folder.marked;
+    var request = { action: marking ? "mark" : "unmark", folder: path };
+    if (days) request.days = days;
+    api("/api/admin/library/removals", { method: "POST", body: request })
       .then(function (data) {
         // The server's listing is the truth about dates that come from a
         // folder further up; read the open levels again, quietly.
@@ -5002,7 +5060,7 @@
         fp.kids = {};
         return Promise.all(open.map(fpLoad).concat([fpLoadRemovals()])).then(function () {
           show("ok", marking
-            ? "“" + folder.name + "” will be deleted in 30 days. Press it again to keep it."
+            ? "“" + folder.name + "” will be deleted in " + (days || 30) + " day" + (days === 1 ? "" : "s") + ". Press Keep to keep it."
             : "“" + folder.name + "” is staying.");
         });
       })
@@ -5010,14 +5068,17 @@
       .then(fpRender);
     // At once, before the answer: the next folder can be pressed straight away.
     folder.marked = marking;
-    folder.leavesAt = marking ? Date.now() + 30 * 86400000 : null;
+    folder.deleteAt = folder.leavesAt = marking ? Date.now() + (days || 30) * 86400000 : null;
     fpRender();
   }
 
   function fpLoad(path) {
     if (fp.kids[path]) return Promise.resolve();
     return api("/api/admin/library/folders?path=" + encodeURIComponent(path)).then(function (data) {
-      fp.kids[path] = data.folders || [];
+      // The films directly in it follow its folders: each can be marked on its own.
+      fp.kids[path] = (data.folders || []).concat((data.videos || []).map(function (v) {
+        return { path: v.path, name: v.name, marked: v.marked, deleteAt: v.deleteAt, bytes: v.bytes, leavesAt: v.leavesAt, files: 0, folders: 0, video: true };
+      }));
     });
   }
 
@@ -5030,15 +5091,19 @@
       if (f.folders) bits.push(f.folders + " folder" + (f.folders === 1 ? "" : "s"));
       var leaving = f.leavesAt ? fpDays(f.leavesAt) : null;
       out += '<div class="fp-row' + (leaving !== null ? " leaving" : "") + '" style="padding-left:' + (8 + depth * 20) + 'px">' +
-        '<button class="fp-twist" data-fp-toggle="' + esc(f.path) + '"' + (f.folders ? "" : " disabled") + '>' + (open ? "▾" : "▸") + '</button>' +
-        '<input type="checkbox" data-fp-check="' + esc(f.path) + '"' + (fp.checked[f.path] ? " checked" : "") + '>' +
-        '<span class="fp-name" data-fp-toggle="' + esc(f.path) + '">' + esc(f.name) + '</span>' +
-        '<span class="muted">' + esc(bits.join(" · ") || "empty") + '</span>' +
+        '<button class="fp-twist" data-fp-toggle="' + esc(f.path) + '"' + (f.folders || f.files ? "" : " disabled") + '>' + (open ? "▾" : "▸") + '</button>' +
+        (f.video ? "" : '<input type="checkbox" data-fp-check="' + esc(f.path) + '"' + (fp.checked[f.path] ? " checked" : "") + '>') +
+        '<span class="fp-name"' + (f.video ? "" : ' data-fp-toggle="' + esc(f.path) + '"') + '>' + esc(f.name) + '</span>' +
+        '<span class="muted">' + esc(f.video ? "" : bits.join(" · ") || "empty") + '</span>' +
+        '<span class="fp-size" title="What deleting it frees">' + (f.bytes == null ? "" : fmtGB(f.bytes)) + '</span>' +
         (f.marked
-          ? '<button class="ghost fp-del" data-fp-remove="' + esc(f.path) + '" title="Press to keep this folder">Deleted in ' + leaving + ' day' + (leaving === 1 ? "" : "s") + ' · Keep</button>'
+          ? '<span class="fp-mark">Deleted in <input class="fp-days" inputmode="numeric" maxlength="4" data-fp-days="' + esc(f.path) + '" value="' + fpDays(f.deleteAt) +
+              '" aria-label="Days until it is deleted" title="Type another number of days and press Enter"> days' +
+              (f.leavesAt < f.deleteAt ? ' (with the folder above, in ' + leaving + ')' : "") +
+              '</span><button class="ghost fp-del" data-fp-remove="' + esc(f.path) + '" title="Press to keep this ' + (f.video ? "film" : "folder") + '">Keep</button>'
           : leaving !== null
             ? '<span class="muted" style="margin-left:8px">goes with the folder above, in ' + leaving + ' day' + (leaving === 1 ? "" : "s") + '</span>'
-            : '<button class="ghost fp-del" data-fp-remove="' + esc(f.path) + '" title="Mark this folder and everything in it to be deleted in 30 days">Delete in 30 days</button>') +
+            : '<button class="ghost fp-del" data-fp-remove="' + esc(f.path) + '" title="Mark this ' + (f.video ? "film and its subtitles" : "folder and everything in it") + ' to be deleted in 30 days">Delete in 30 days</button>') +
         '</div>';
       if (open) out += fp.kids[f.path] ? fpRows(f.path, depth + 1) : '<div class="fp-row muted" style="padding-left:' + (34 + (depth + 1) * 20) + 'px">Loading…</div>';
     });
@@ -5059,14 +5124,9 @@
         '<button class="ghost" data-fp-act="all"' + (fp.busy ? " disabled" : "") + '>Scan the whole library</button>' +
         '<button class="ghost" data-fp-act="close">Close</button>' +
       '</div>' +
-      (fp.removals.length
-        ? '<div class="fp-leaving"><b>' + fp.removals.length + ' folder' + (fp.removals.length === 1 ? "" : "s") + ' marked to be deleted</b> (' +
-            fp.removals.reduce(function (n, r) { return n + r.titles; }, 0) + ' titles): ' +
-            fp.removals.map(function (r) { return esc(r.folder) + ' in ' + fpDays(r.deleteAt) + 'd'; }).join(", ") + '</div>'
-        : "") +
       '<div class="fp-tree">' + (fp.kids[""] ? (fpRows("", 0) || '<div class="fp-row muted">No folders.</div>') : '<div class="fp-row muted">Loading…</div>') + '</div>' +
       '<div class="note">Tick folders to scan them for new files; ticking a folder covers everything inside it. ' +
-      '“Delete in 30 days” marks a folder at one press: the films in it show as leaving soon on the site, and on the date the folder and everything in it is deleted from the library and the drive. Press it again any time before then to keep the folder.</div>';
+      '“Delete in 30 days” marks a folder at one press: the films in it show as leaving soon on the site, and on the date the folder and everything in it is deleted from the library and the drive. Open a folder to mark one film in it: only that film and its subtitles go. To give something more or less time, change the number of days on its row. Press Keep any time before then to keep it. “Marked to delete” lists everything marked, in one place.</div>';
     el.querySelector(".fp-tree").scrollTop = scroll;
   }
 
@@ -5117,8 +5177,26 @@
 
   $("lwScan").addEventListener("click", function () {
     fp.open = !fp.open;
+    // Marks may have changed in the other list since these were read.
+    fp.kids = {};
+    fp.expanded = {};
+    lv.open = false;
+    lvRender();
     fpRender();
     if (fp.open) Promise.all([fpLoad(""), fpLoadRemovals()]).then(fpRender).catch(function (e) { show("err", e.message); });
+  });
+
+  // The days box on a marked row: Enter, or leaving it, saves the number.
+  $("lwFolders").addEventListener("change", function (ev) {
+    var path = ev.target.getAttribute("data-fp-days");
+    if (path === null) return;
+    var typed = ev.target.value.trim();
+    if (!/^\d+$/.test(typed) || Number(typed) < 1 || Number(typed) > 3650) {
+      show("err", "Days must be a whole number from 1 to 3650.");
+      fpRender();
+      return;
+    }
+    fpToggleRemoval(path, Number(typed));
   });
 
   $("lwFolders").addEventListener("click", function (ev) {
@@ -5142,6 +5220,182 @@
       fp.expanded[toggle] = !fp.expanded[toggle];
       fpRender();
       if (fp.expanded[toggle]) fpLoad(toggle).then(fpRender).catch(function (e) { show("err", e.message); });
+    }
+  });
+
+  /*
+   * Marked to delete: every folder and film marked, in one list, soonest
+   * first. Marking is done in Folders, where the files are; this is for
+   * managing it afterwards: change the days, or keep something, one at a time
+   * or for everything ticked.
+   */
+  var lv = { open: false, search: "", biggest: false, ticked: {}, busy: false, days: "30" };
+
+  function lvShown() {
+    var q = lv.search.trim().toLowerCase();
+    var list = fp.removals.filter(function (r) { return r.folder.toLowerCase().indexOf(q) !== -1; });
+    return lv.biggest ? list.sort(function (a, b) { return (b.freesBytes || 0) - (a.freesBytes || 0); }) : list;
+  }
+  function lvName(path) { return path.slice(path.lastIndexOf("/") + 1); }
+  // Only what is on screen: a tick hidden by the search must not be acted on.
+  function lvChosen() { return lvShown().filter(function (r) { return lv.ticked[r.folder]; }); }
+  /** What was typed as days, or null (and a message) when it is not a number of days. */
+  function lvDays(typed) {
+    var n = Number(typed.trim());
+    if (/^\d+$/.test(typed.trim()) && n >= 1 && n <= 3650) return n;
+    show("err", "Days must be a whole number from 1 to 3650.");
+    return null;
+  }
+
+  /** In GB however large, so free space can be seen to change by one film. Same GB as fmtBytes. */
+  function fmtGB(bytes) {
+    var gb = bytes / 1073741824;
+    if (gb >= 10) return Math.round(gb).toLocaleString("en-US") + " GB";
+    return gb >= 1 ? gb.toFixed(1) + " GB" : Math.round(bytes / 1048576) + " MB";
+  }
+  function lvDate(at) {
+    var o = { day: "numeric", month: "short" };
+    if (new Date(at).getFullYear() !== new Date().getFullYear()) o.year = "numeric";
+    return new Date(at).toLocaleDateString("en-GB", o);
+  }
+
+  /** The drive now, and its free space after each night that deletes something. */
+  function lvDrive() {
+    var d = fp.overview.drive, steps = fp.overview.projection || [];
+    if (!d) return '<p class="ds-note">The drive could not be read, so its space is not known.</p>';
+    var last = steps[steps.length - 1];
+    var end = last ? last.freeAfter : d.freeBytes;
+    var going = end - d.freeBytes, staying = d.totalBytes - end;
+    return '<div class="ds"><div class="ds-figures"><span><b>' + fmtGB(d.freeBytes) + '</b> free now, of ' + fmtGB(d.totalBytes) + '</span>' +
+      (last ? '<span><b>' + fmtGB(end) + '</b> free by ' + lvDate(last.at) + '</span>' : "") + '</div>' +
+      '<div class="ds-bar"><span class="staying" title="Staying: ' + fmtGB(staying) + '" style="width:' + (100 * staying / d.totalBytes) + '%"></span>' +
+      (going > 0 ? '<span class="going" title="Marked to delete: ' + fmtGB(going) + '" style="width:' + (100 * going / d.totalBytes) + '%"></span>' : "") + '</div>' +
+      '<div class="ds-key"><span class="staying">Staying ' + fmtGB(staying) + '</span>' +
+      (going > 0 ? '<span class="going">Marked to delete ' + fmtGB(going) + '</span>' : "") +
+      '<span class="free">Free ' + fmtGB(d.freeBytes) + '</span></div>' +
+      (fp.overview.paused ? '<p class="ds-note">The job that deletes is switched off (Worker tab), so nothing marked will go until it is on.</p>' : "") +
+      (steps.length
+        ? '<div class="ds-dates"><table><thead><tr><th>Space back on</th><th>Deleted</th><th>Frees</th><th>Free then</th></tr></thead><tbody>' +
+          steps.map(function (s) {
+            return '<tr><td>' + lvDate(s.at) + '</td><td>' + s.items + ' item' + (s.items === 1 ? "" : "s") + '</td><td>+' + fmtGB(s.freedBytes) + '</td><td>' + fmtGB(s.freeAfter) + '</td></tr>';
+          }).join("") + '</tbody></table></div>' +
+          '<p class="ds-note">Files go a day or two after their days run out: one night finds them due, the next deletes them, and a night is put off while someone is watching. Anything you add to the drive meanwhile comes off these figures.</p>'
+        : "") + '</div>';
+  }
+
+  function lvRows() {
+    var rows = lvShown();
+    if (!rows.length) {
+      return '<div class="fp-row muted">' + (fp.removals.length ? "Nothing marked matches that." : "Nothing is marked. Mark folders and films from Folders…") + '</div>';
+    }
+    return rows.map(function (r) {
+      var above = fp.removals.filter(function (o) { return r.folder.indexOf(o.folder + "/") === 0 && o.deleteAt < r.deleteAt; })[0];
+      var where = [
+        r.folder.slice(0, Math.max(0, r.folder.lastIndexOf("/"))),
+        r.file ? "one film" : "folder, " + r.titles + " title" + (r.titles === 1 ? "" : "s"),
+        r.gone ? "not on the drive any more" : r.goesAt && !above ? "space back " + lvDate(r.goesAt) : "",
+        above ? "goes sooner, with “" + lvName(above.folder) + "”" : ""
+      ].filter(Boolean).join(" · ");
+      return '<div class="fp-row leaving">' +
+        '<input type="checkbox" data-lv-tick="' + esc(r.folder) + '"' + (lv.ticked[r.folder] ? " checked" : "") + '>' +
+        '<span class="fp-name" style="cursor:default;flex:1 1 auto">' + esc(lvName(r.folder)) + '<span class="lv-where">' + esc(where) + '</span></span>' +
+        '<span class="fp-size" title="' + (r.freesBytes !== r.bytes ? fmtGB(r.bytes) + " in all; the rest goes with something else marked" : "What deleting it frees") + '">' + (r.freesBytes == null ? "—" : fmtGB(r.freesBytes)) + '</span>' +
+        '<span class="fp-mark">Deleted in <input class="fp-days" inputmode="numeric" maxlength="4" data-lv-days="' + esc(r.folder) + '" value="' + fpDays(r.deleteAt) +
+          '" aria-label="Days until it is deleted" title="Type another number of days and press Enter"> days</span>' +
+        '<button class="ghost fp-del" data-lv-keep="' + esc(r.folder) + '"' + (lv.busy ? " disabled" : "") + '>Keep</button></div>';
+    }).join("");
+  }
+
+  function lvRender() {
+    $("lwLeavingOpen").textContent = "Marked to delete" + (fp.removals.length ? " (" + fp.removals.length + ")" : "");
+    var el = $("lwLeaving");
+    el.style.display = lv.open ? "" : "none";
+    if (!lv.open) return;
+    var tree = el.querySelector(".fp-tree");
+    var scroll = tree ? tree.scrollTop : 0;
+    var n = lvChosen().length;
+    var off = n && !lv.busy ? "" : " disabled";
+    el.innerHTML =
+      '<div class="fp-head"><div class="card-title">Marked to delete</div>' +
+        '<input type="text" id="lvSearch" placeholder="Search…" style="width:220px" value="' + esc(lv.search) + '">' +
+        '<select id="lvSort" style="width:auto"><option value="date">Soonest first</option><option value="size"' + (lv.biggest ? " selected" : "") + '>Frees most first</option></select>' +
+        '<button class="ghost" data-lv-act="close">Close</button></div>' + lvDrive() +
+      (fp.removals.length
+        ? '<div class="fp-row"><label><input type="checkbox" data-lv-all' + (n && n === lvShown().length ? " checked" : "") + '> All shown</label>' +
+          '<span class="fp-mark">Delete ' + (n ? n + " ticked item" + (n === 1 ? "" : "s") + " (" + fmtGB(lvChosen().reduce(function (b, r) { return b + (r.freesBytes || 0); }, 0)) + ")" : "the ticked") + ' in <input class="fp-days" id="lvAllDays" inputmode="numeric" maxlength="4" value="' + esc(lv.days) + '"> days</span>' +
+          '<button class="fp-del" data-lv-act="set"' + off + '>Set</button>' +
+          '<button class="ghost fp-del" data-lv-act="keep"' + off + '>Keep the ticked</button></div>'
+        : "") +
+      '<div class="fp-tree">' + lvRows() + '</div>';
+    el.querySelector(".fp-tree").scrollTop = scroll;
+  }
+
+  /** Gives each of these folders and films that many days from now, or with null keeps it. */
+  function lvApply(paths, days) {
+    lv.busy = true;
+    lvRender();
+    return paths.reduce(function (before, path) {
+      return before.then(function () {
+        return api("/api/admin/library/removals", { method: "POST", body: days === null ? { action: "unmark", folder: path } : { action: "mark", folder: path, days: days } });
+      });
+    }, Promise.resolve()).then(function () {
+      var what = paths.length === 1 ? "“" + lvName(paths[0]) + "”" : paths.length + " items";
+      lv.ticked = {};
+      show("ok", days === null
+        ? what + (paths.length === 1 ? " is" : " are") + " staying."
+        : what + " will be deleted in " + days + " day" + (days === 1 ? "" : "s") + ".");
+    }).catch(function (e) { show("err", e.message); })
+      .then(fpLoadRemovals)
+      .then(function () { lv.busy = false; lvRender(); });
+  }
+
+  $("lwLeavingOpen").addEventListener("click", function () {
+    lv.open = !lv.open;
+    fp.open = false;
+    fpRender();
+    lvRender();
+    if (lv.open) void fpLoadRemovals();
+  });
+
+  $("lwLeaving").addEventListener("input", function (ev) {
+    if (ev.target.id === "lvAllDays") { lv.days = ev.target.value; return; }
+    if (ev.target.id !== "lvSearch") return;
+    lv.search = ev.target.value;
+    lvRender();
+    // Drawn again, so put the typing back where it was.
+    $("lvSearch").focus();
+    $("lvSearch").setSelectionRange(lv.search.length, lv.search.length);
+  });
+
+  $("lwLeaving").addEventListener("change", function (ev) {
+    var t = ev.target;
+    if (t.id === "lvSort") { lv.biggest = t.value === "size"; lvRender(); return; }
+    if (t.hasAttribute("data-lv-all")) {
+      lv.ticked = {};
+      if (t.checked) lvShown().forEach(function (r) { lv.ticked[r.folder] = true; });
+      lvRender();
+      return;
+    }
+    var tick = t.getAttribute("data-lv-tick");
+    if (tick !== null) { lv.ticked[tick] = t.checked; lvRender(); return; }
+    var path = t.getAttribute("data-lv-days");
+    if (path === null) return;
+    var days = lvDays(t.value);
+    if (days === null) lvRender();
+    else void lvApply([path], days);
+  });
+
+  $("lwLeaving").addEventListener("click", function (ev) {
+    var act = ev.target.getAttribute("data-lv-act");
+    var keep = ev.target.getAttribute("data-lv-keep");
+    if (act === "close") { lv.open = false; lvRender(); return; }
+    if (keep !== null) { void lvApply([keep], null); return; }
+    var chosen = lvChosen().map(function (r) { return r.folder; });
+    if (!chosen.length) return;
+    if (act === "keep" && (chosen.length === 1 || confirm("Keep these " + chosen.length + "? Their dates are forgotten."))) void lvApply(chosen, null);
+    if (act === "set") {
+      var days = lvDays(lv.days);
+      if (days !== null) void lvApply(chosen, days);
     }
   });
 

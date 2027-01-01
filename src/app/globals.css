@@ -6030,6 +6030,11 @@ html[data-tv="true"] .screen-code .code { font-size: 3.4rem; }
   align-items: stretch;
 }
 
+/* Inside the card: it clips what is drawn outside it, a focus ring included. */
+.sf-link:focus-visible {
+  outline-offset: -3px;
+}
+
 .sf-art {
   width: 72px;
   flex: 0 0 auto;
