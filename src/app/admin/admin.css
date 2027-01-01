@@ -1161,12 +1161,10 @@
 .adm-pk-pick.sel {
   background: rgba(91, 141, 239, 0.08);
 }
-.adm-pk-pick.over,
-.adm-pk-item.over {
-  box-shadow: inset 0 2px 0 var(--accent);
-}
 .adm-pk-pick-open {
   display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
   flex-direction: column;
   align-items: flex-start;
   gap: 4px;
@@ -1201,6 +1199,119 @@
   cursor: grab;
   color: var(--muted);
   user-select: none;
+  -webkit-user-select: none;
+  /* A finger here drags the row; anywhere else it scrolls the page. */
+  touch-action: none;
+  padding: 6px 4px;
+}
+/* Dragging (pointer-sort.ts): where the rows will land, and what is held. */
+.adm-sort-line {
+  position: fixed;
+  z-index: 200;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.adm-sort-tag {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 201;
+  max-width: 260px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 0.82rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+.adm-sort-moving {
+  opacity: 0.35;
+}
+body.adm-sorting,
+body.adm-sorting * {
+  cursor: grabbing !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+.adm .adm-pk-place {
+  width: 48px;
+  padding: 3px 4px;
+  text-align: center;
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+.adm-pk-leaves {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+.adm-pk-leaving {
+  align-items: center;
+}
+.adm .adm-pk-leaving .hint,
+.adm .adm-pk-arr-help {
+  margin: 6px 0;
+}
+.adm-pk-arr-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  font-size: 0.85rem;
+}
+.adm .adm-pk-arr-bar button {
+  padding: 5px 10px;
+  font-size: 0.8rem;
+}
+.adm-pk-arr-list {
+  max-height: 70vh;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.adm-pk-arr {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 8px;
+  border-bottom: 1px solid var(--border);
+  cursor: grab;
+}
+.adm-pk-arr.on {
+  background: rgba(91, 141, 239, 0.14);
+}
+.adm-pk-arr .adm-thumb {
+  width: 24px;
+  height: 36px;
+}
+.adm-pk-arr .hint {
+  margin: 0;
+}
+.adm-pk-arr-title {
+  font-size: 0.88rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .adm-pk-arr {
+    flex-wrap: wrap;
+  }
+  .adm-pk-arr-title {
+    flex: 1 1 45%;
+  }
+  .adm-pk-arr .adm-pk-leaves {
+    margin-left: 30px;
+  }
 }
 .adm-pk-editor-head {
   align-items: center;

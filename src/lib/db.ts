@@ -412,6 +412,12 @@ function runVersionedMigrations(db: DatabaseSync): void {
     db.exec("ALTER TABLE pick_items ADD COLUMN label TEXT");
   }
 
+  // v75: Leaving soon sorts itself by leaving date, except titles moved by
+  // hand. Nothing counts as moved yet.
+  if (tableExists(db, "pick_items") && !columnExists(db, "pick_items", "placed")) {
+    db.exec("ALTER TABLE pick_items ADD COLUMN placed INTEGER NOT NULL DEFAULT 0");
+  }
+
   // v53: a viewer can hide what they have already watched. Off for everyone
   // until they turn it on themselves.
   if (tableExists(db, "users") && !columnExists(db, "users", "hide_watched")) {

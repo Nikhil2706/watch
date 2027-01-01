@@ -101,7 +101,7 @@
  * video that carries no tag, read from its text (Lost's 104 episodes are
  * English but untagged, so the site never switched them on). New table only.
  */
-export const SCHEMA_VERSION = 74;
+export const SCHEMA_VERSION = 75;
 
 export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS invites (
@@ -1470,6 +1470,9 @@ CREATE TABLE IF NOT EXISTS pick_items (
   rank                 INTEGER,
   -- The word shown in a labelled pick; NULL shows nothing under that poster.
   label                TEXT,
+  -- Leaving soon only (v75): put where it is by hand, so the sorting by
+  -- leaving date (leaving-order.ts) leaves it there.
+  placed               INTEGER NOT NULL DEFAULT 0,
   kind                 TEXT NOT NULL DEFAULT 'film', -- 'film' | 'show' | 'episode'
   imdb_id              TEXT,
   group_id             TEXT,                         -- shows, and an episode's show: library_groups.group_id

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { countsLine, droppedBefore, fullOrder, homeNote, itemBody, moved, pickChips, publishQuestion, sourceBits, splitItems, underOf, usePassage, type Pick, type PickItem } from "./picks-view.ts";
+import { countsLine, fullOrder, homeNote, itemBody, moved, pickChips, placedAt, placedBefore, publishQuestion, sourceBits, splitItems, underOf, usePassage, type Pick, type PickItem } from "./picks-view.ts";
 
 const NOW = Date.UTC(2026, 9, 15);
 const pick = (over: Partial<Pick> = {}): Pick => ({
@@ -69,7 +69,15 @@ test("present and missing, and the counts line", () => {
 test("reordering: arrows, drop, and missing titles kept after", () => {
   assert.deepEqual(moved(["a", "b", "c"], "b", "up"), ["b", "a", "c"]);
   assert.equal(moved(["a", "b"], "a", "up"), null);
-  assert.deepEqual(droppedBefore(["a", "b", "c"], "c", "a"), ["c", "a", "b"]);
+  const abcd = ["a", "b", "c", "d"];
+  assert.deepEqual(placedBefore(abcd, ["c"], "a"), ["c", "a", "b", "d"]);
+  // Several keep their own order, whatever order they were ticked in.
+  assert.deepEqual(placedBefore(abcd, ["d", "b"], "a"), ["b", "d", "a", "c"]);
+  assert.deepEqual(placedBefore(abcd, ["a", "b"], null), ["c", "d", "a", "b"]);
+  assert.deepEqual(placedAt(abcd, ["a"], 3), ["b", "c", "a", "d"]);
+  assert.deepEqual(placedAt(abcd, ["d"], 1), ["d", "a", "b", "c"]);
+  assert.deepEqual(placedAt(abcd, ["c", "d"], 2), ["a", "c", "d", "b"]);
+  assert.deepEqual(placedAt(abcd, ["a"], 99), ["b", "c", "d", "a"]);
   assert.deepEqual(fullOrder(["c", "a"], [item("a"), item("b", false), item("c")]), ["c", "a", "b"]);
 });
 

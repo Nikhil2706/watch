@@ -1,5 +1,5 @@
 import { requireAdmin } from "@/lib/admin-auth";
-import { describePickItems } from "@/lib/pick-admin";
+import { describePick } from "@/lib/pick-admin";
 import {
   deletePick,
   LEAVING_PICK_ID,
@@ -28,7 +28,7 @@ async function detail(id: string) {
   if (!pick) return null;
   return {
     pick,
-    items: await describePickItems(listPickItems(id)),
+    items: await describePick(id),
     recipients: listPickRecipients(id),
   };
 }

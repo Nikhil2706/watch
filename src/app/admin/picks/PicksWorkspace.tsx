@@ -5,13 +5,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { adminApi } from "@/lib/admin/client-api";
 import {
   countsLine,
-  droppedBefore,
   fullOrder,
   homeNote,
   itemBody,
   keptLine,
   moved,
   pickChips,
+  placedAt,
+  placedBefore,
   publishQuestion,
   sourceBits,
   splitItems,
@@ -26,6 +27,7 @@ import {
 
 import { Thumb } from "../library/Thumb";
 import { useToasts } from "../Toasts";
+import { ArrangeList, LeavingNote, PlaceBox, usePointerSort } from "./ArrangeList";
 
 /**
  * Picks: lists of films and shows for everyone or chosen people, each with
@@ -50,45 +52,6 @@ interface PickData {
   notified?: number;
 }
 
-/** Drag a row onto another to move it in front; works with the mouse, the arrows work everywhere. */
-function useDrag(onDrop: (dragged: string, target: string) => void) {
-  const dragging = useRef<string | null>(null);
-  const [over, setOver] = useState<string | null>(null);
-  return {
-    over,
-    rowProps: (id: string) => ({
-      draggable: true,
-      onDragStart: (e: React.DragEvent) => {
-        const t = e.target as HTMLElement;
-        // Dragging out of a text box is selecting text, not moving the row.
-        if (t.matches?.("textarea, input")) {
-          e.preventDefault();
-          return;
-        }
-        dragging.current = id;
-        e.dataTransfer.effectAllowed = "move";
-      },
-      onDragOver: (e: React.DragEvent) => {
-        if (!dragging.current || dragging.current === id) return;
-        e.preventDefault();
-        setOver(id);
-      },
-      onDragLeave: () => setOver((o) => (o === id ? null : o)),
-      onDrop: (e: React.DragEvent) => {
-        e.preventDefault();
-        const d = dragging.current;
-        dragging.current = null;
-        setOver(null);
-        if (d && d !== id) onDrop(d, id);
-      },
-      onDragEnd: () => {
-        dragging.current = null;
-        setOver(null);
-      },
-    }),
-  };
-}
-
 function autoGrow(area: HTMLTextAreaElement | null) {
   if (!area) return;
   // As tall as its text, up to about twenty lines.
@@ -103,20 +66,23 @@ function ItemRow({
   under,
   pickId,
   onSaved,
+  place,
   onMove,
+  onPlace,
+  onRelease,
   onRemove,
-  drag,
-  over,
 }: {
   item: PickItem;
   index: number;
   under: Under;
   pickId: string;
   onSaved: (it: Partial<PickItem> & { id: string }) => void;
+  /** Its number among the titles shown, from 1. */
+  place: number;
   onMove: (dir: "up" | "down") => void;
+  onPlace: (to: number) => void;
+  onRelease: () => void;
   onRemove: () => void;
-  drag: ReturnType<ReturnType<typeof useDrag>["rowProps"]>;
-  over: boolean;
 }) {
   const [writeup, setWriteup] = useState(item.writeup ?? "");
   const [credit, setCredit] = useState(item.writeup_source_label ?? "");
@@ -177,7 +143,7 @@ function ItemRow({
   }
 
   return (
-    <div className={`adm-pk-item${over ? " over" : ""}`} {...drag}>
+    <div className="adm-pk-item" data-sort-id={item.id}>
       <span className="adm-pk-grip" title="Drag to reorder" aria-hidden="true">
         ⠿
       </span>
@@ -212,7 +178,9 @@ function ItemRow({
             {item.displayTitle} {item.displayYear ? <span className="hint">{item.displayYear}</span> : null}
             {item.kind !== "film" ? <span className="hint"> · {item.kind}</span> : null}
           </div>
+          <LeavingNote item={item} onRelease={onRelease} />
           <span className="adm-acts">
+            <PlaceBox n={place} name={item.displayTitle} onMove={onPlace} />
             <button type="button" className="secondary adm-sf-x" title="Move up" onClick={() => onMove("up")}>
               ↑
             </button>
@@ -360,6 +328,7 @@ function Editor({ id, users, onListChanged, onDeleted }: { id: string; users: Us
   const [data, setData] = useState<PickData | null>(null);
   const [title, setTitle] = useState("");
   const [subtitle, setSubtitle] = useState("");
+  const [arranging, setArranging] = useState(false);
   const [kept, setKept] = useState<Array<{ title: string; year: number | null; writeup: string | null; restored?: boolean; leftBecause?: string; leftAt: number; rank?: number | null; label?: string | null }>>([]);
 
   const apply = useCallback((d: PickData) => {
@@ -400,25 +369,41 @@ function Editor({ id, users, onListChanged, onDeleted }: { id: string; users: Us
     }
   }
 
-  const drag = useDrag((dragged, target) => {
-    if (!data) return;
-    const shown = splitItems(data.items).present.map((p) => p.it.id);
-    void reorder(droppedBefore(shown, dragged, target));
-  });
+  // The list changes at once and is saved behind it, one save after another,
+  // so the next title can be moved without waiting. Only the last save's
+  // answer is shown: an earlier one would put later moves back for a moment.
+  const saving = useRef<Promise<unknown>>(Promise.resolve());
+  const saves = useRef(0);
 
-  async function reorder(shownIds: string[]) {
-    if (!data) return;
-    try {
-      const d = await adminApi<{ items: PickItem[] }>(`/api/admin/picks/${encodeURIComponent(id)}/items`, {
-        method: "PUT",
-        body: { ids: fullOrder(shownIds, data.items) },
+  function saveOrder(body: Record<string, unknown>) {
+    const mine = ++saves.current;
+    saving.current = saving.current
+      .then(() => adminApi<{ items: PickItem[] }>(`/api/admin/picks/${encodeURIComponent(id)}/items`, { method: "PUT", body }))
+      .then((d) => {
+        if (mine === saves.current) setData((now) => (now ? { ...now, items: d.items ?? [] } : now));
+      })
+      .catch((e) => {
+        show("err", message(e));
+        if (mine === saves.current) void open();
       });
-      setData({ ...data, items: d.items ?? [] });
-    } catch (e) {
-      show("err", message(e));
-      void open();
-    }
   }
+
+  function reorder(shownIds: string[], movedIds: string[]) {
+    if (!data) return;
+    const ids = fullOrder(shownIds, data.items);
+    const byId = new Map(data.items.map((it) => [it.id, it]));
+    setData({ ...data, items: ids.map((x) => byId.get(x)!) });
+    saveOrder({ ids, moved: movedIds });
+  }
+
+  const shownNow = data ? splitItems(data.items).present.map((x) => x.it.id) : [];
+  const titles = usePointerSort({
+    row: ".adm-pk-item",
+    grip: ".adm-pk-grip",
+    group: (x) => [x],
+    label: ([x]) => data?.items.find((it) => it.id === x)?.displayTitle ?? "",
+    onDrop: (group, before) => reorder(placedBefore(shownNow, group, before), group),
+  });
 
   async function remove(itemId: string) {
     try {
@@ -593,7 +578,22 @@ function Editor({ id, users, onListChanged, onDeleted }: { id: string; users: Us
       <div className="adm-row adm-pk-titles-head">
         <h3 className="adm-section adm-grow">Titles</h3>
         <span className="hint">{countsLine(present.length, missing.length)}</span>
+        {present.length > 1 ? (
+          <button type="button" className={arranging ? "" : "secondary"} onClick={() => setArranging(!arranging)}>
+            {arranging ? "Done arranging" : "Arrange"}
+          </button>
+        ) : null}
       </div>
+      {p.id === "leaving-soon" ? (
+        <div className="adm-row adm-pk-leaving">
+          <p className="hint adm-grow">In order of leaving, soonest first. A title you move stays where you put it, and the rest sort around it.</p>
+          {data.items.some((it) => it.placed) ? (
+            <button type="button" className="secondary" onClick={() => saveOrder({ by_leaving: "all" })}>
+              Put all in leaving order
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       <AddTitle
         pickId={p.id}
         onAdded={(items) => {
@@ -601,24 +601,29 @@ function Editor({ id, users, onListChanged, onDeleted }: { id: string; users: Us
           onListChanged();
         }}
       />
-      {present.length ? (
-        present.map(({ it, index }) => (
+      {present.length && arranging ? (
+        <ArrangeList items={present.map((x) => x.it)} onOrder={reorder} onRelease={(ids) => saveOrder({ by_leaving: ids })} />
+      ) : present.length ? (
+        <div ref={titles}>
+        {present.map(({ it, index }, i) => (
           <ItemRow
             key={it.id}
             item={it}
             index={index}
             under={under}
             pickId={p.id}
-            drag={drag.rowProps(it.id)}
-            over={drag.over === it.id}
+            place={i + 1}
+            onPlace={(n) => reorder(placedAt(shownIds, [it.id], n), [it.id])}
+            onRelease={() => saveOrder({ by_leaving: [it.id] })}
             onSaved={(changes) => setData((d) => (d ? { ...d, items: d.items.map((x) => (x.id === changes.id ? { ...x, ...changes } : x)) } : d))}
             onMove={(dir) => {
               const next = moved(shownIds, it.id, dir);
-              if (next) void reorder(next);
+              if (next) reorder(next, [it.id]);
             }}
             onRemove={() => void remove(it.id)}
           />
-        ))
+        ))}
+        </div>
       ) : (
         <p className="hint">No titles from the library yet. Add one above.</p>
       )}
@@ -796,8 +801,17 @@ export function PicksWorkspace() {
     }
   }
 
-  const drag = useDrag((dragged, target) => {
-    if (picks) void saveOrder(droppedBefore(picks.map((p) => p.id), dragged, target));
+  const list = usePointerSort({
+    row: ".adm-pk-pick",
+    grip: ".adm-pk-grip",
+    group: (x) => [x],
+    label: ([x]) => picks?.find((p) => p.id === x)?.title ?? "",
+    onDrop: (group, before) => {
+      if (!picks) return;
+      const ids = placedBefore(picks.map((p) => p.id), group, before);
+      setPicks(ids.map((x) => picks.find((p) => p.id === x)!));
+      void saveOrder(ids);
+    },
   });
   const now = Date.now();
   const currentId = view.kind === "edit" ? view.id : null;
@@ -817,8 +831,9 @@ export function PicksWorkspace() {
         ) : !picks.length ? (
           <p className="hint">No picks yet. “New pick” starts one.</p>
         ) : (
-          picks.map((p, i) => (
-            <div key={p.id} className={`adm-pk-pick${currentId === p.id ? " sel" : ""}${drag.over === p.id ? " over" : ""}`} {...drag.rowProps(p.id)}>
+          <div ref={list}>
+          {picks.map((p, i) => (
+            <div key={p.id} className={`adm-pk-pick${currentId === p.id ? " sel" : ""}`} data-sort-id={p.id}>
               <span className="adm-pk-grip" aria-hidden="true">
                 ⠿
               </span>
@@ -853,7 +868,8 @@ export function PicksWorkspace() {
                 </button>
               </span>
             </div>
-          ))
+          ))}
+          </div>
         )}
       </section>
       <div className="adm-pk-main">

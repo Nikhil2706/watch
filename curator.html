@@ -410,9 +410,25 @@
              border: 1px solid var(--border); border-radius: 10px; margin-bottom: 8px; background: rgba(255, 255, 255, 0.015); cursor: pointer; }
   .pk-pick:hover { border-color: var(--accent); }
   .pk-pick.sel { border-color: var(--warm-line); background: var(--surface-2); box-shadow: inset 3px 0 0 var(--warm); }
-  .pk-pick.dragging, .pk-item.dragging { opacity: 0.4; }
-  .pk-pick.over, .pk-item.over { box-shadow: 0 -2px 0 0 var(--warm); }
-  .pk-grip { color: var(--muted); cursor: grab; user-select: none; line-height: 1.2; }
+  .pk-moving { opacity: 0.35; }
+  .pk-grip { color: var(--muted); cursor: grab; user-select: none; -webkit-user-select: none; line-height: 1.2; touch-action: none; padding: 4px 2px; }
+  .pk-sort-line { position: fixed; z-index: 200; height: 3px; border-radius: 2px; background: var(--warm); pointer-events: none; }
+  .pk-sort-tag { position: fixed; top: 0; left: 0; z-index: 201; max-width: 260px; padding: 5px 10px; border-radius: 8px; background: var(--warm); color: #2a1f0f;
+                 font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+  body.pk-sorting, body.pk-sorting * { cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important; }
+  input.pk-place { width: 48px; flex: 0 0 48px; padding: 3px 4px; text-align: center; font-size: 12px; }
+  .pk-leaves { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .pk-arr-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 0; font-size: 13px; }
+  .pk-arr-bar button { padding: 5px 10px; font-size: 12px; }
+  .pk-arr-list { max-height: 70vh; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; }
+  .pk-arr { display: flex; align-items: center; gap: 8px; padding: 3px 8px; border-bottom: 1px solid var(--border); cursor: grab; }
+  .pk-arr.on { background: rgba(255, 217, 160, 0.1); }
+  .pk-arr .t { flex: 1 1 45%; min-width: 0; font-size: 13.5px; overflow-wrap: anywhere; }
+  .pk-arr .nf-thumb { width: 24px; height: 36px; flex: 0 0 24px; }
+  @media (max-width: 640px) {
+    .pk-arr { flex-wrap: wrap; }
+    .pk-arr input.pk-place, .pk-arr-bar input.pk-place, .pk-item input.pk-place { width: 48px !important; }
+  }
   .pk-pick-title { font-size: 13.5px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
   .pk-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
   .pk-chip { font-size: 10.5px; padding: 1px 8px; border-radius: 20px; border: 1px solid var(--border); color: var(--muted); white-space: nowrap; }
@@ -1682,7 +1698,11 @@
 
           <div class="pk-titles-head">
             <div class="card-title">Titles</div>
-            <div class="muted" id="pkCounts"></div>
+            <div class="pk-inline"><span class="muted" id="pkCounts"></span><button class="ghost" id="pkArrange">Arrange</button></div>
+          </div>
+          <div class="pk-inline" id="pkLeavingLine" hidden>
+            <span class="note" style="margin:0">In order of leaving, soonest first. A title you move stays where you put it, and the rest sort around it.</span>
+            <button class="ghost pk-mini" id="pkSortAll">Put all in leaving order</button>
           </div>
           <div class="pk-add">
             <label for="pkAddSearch">Add a film, a show or an episode</label>
@@ -3488,7 +3508,7 @@
    * change; a writeup saves when its box loses focus. Publishing a pick
    * made for chosen people is what notifies them.
    * ================================================================ */
-  var pk = { picks: [], current: null, items: [], recipients: [], users: [], usersLoaded: false, loaded: false };
+  var pk = { picks: [], current: null, items: [], recipients: [], users: [], usersLoaded: false, loaded: false, arranging: false, ticked: {}, lastTick: null };
   var pkSourceTimer = null, pkAddTimer = null;
 
   function pkSiteBase() {
@@ -3522,7 +3542,7 @@
       return;
     }
     el.innerHTML = pk.picks.map(function (p, i) {
-      return '<div class="pk-pick' + (pk.current && pk.current.id === p.id ? " sel" : "") + '" draggable="true" data-pk-id="' + esc(p.id) + '">' +
+      return '<div class="pk-pick' + (pk.current && pk.current.id === p.id ? " sel" : "") + '" data-pk-id="' + esc(p.id) + '">' +
         '<span class="pk-grip" title="Drag to reorder">⠿</span>' +
         '<div><div class="pk-pick-title">' + esc(p.title) + '</div><div class="pk-chips">' + pkChips(p) + '</div></div>' +
         '<div class="pk-arrows">' +
@@ -3563,42 +3583,112 @@
   }
 
   /* ---- drag to reorder, shared by the pick list and a pick's titles ---- */
-  function pkSortable(container, rowSelector, idAttr, onDrop) {
-    var dragging = null;
-    container.addEventListener("dragstart", function (e) {
-      var row = e.target.closest ? e.target.closest(rowSelector) : null;
-      // Dragging out of a text box is selecting text, not moving the row.
-      if (!row || (e.target.matches && e.target.matches("textarea, input"))) { e.preventDefault(); return; }
-      dragging = row;
-      row.classList.add("dragging");
-      e.dataTransfer.effectAllowed = "move";
-      try { e.dataTransfer.setData("text/plain", row.getAttribute(idAttr)); } catch (err) {}
-    });
-    container.addEventListener("dragover", function (e) {
-      if (!dragging) return;
-      var row = e.target.closest(rowSelector);
-      container.querySelectorAll(".over").forEach(function (r) { r.classList.remove("over"); });
-      if (!row || row === dragging) return;
+  /* Not the browser's own drag-and-drop, which does not scroll a long list and
+     does nothing on a phone. A line shows where the rows will land, the list
+     scrolls by itself near its edges, and letting go anywhere drops them
+     there; Escape puts them back. The site's console has the same in
+     pointer-sort.ts. */
+  function pkSortable(container, o) {
+    var busy = false;
+    container.addEventListener("pointerdown", function (e) {
+      var row = e.target.closest(o.row);
+      if (!row || e.button !== 0 || busy) return;
+      var whole = o.wholeRow && row.matches(o.wholeRow) && e.pointerType === "mouse" && !e.target.closest("input, textarea, select, button, a, label");
+      if (!e.target.closest(".pk-grip") && !whole) return;
       e.preventDefault();
-      row.classList.add("over");
-    });
-    container.addEventListener("drop", function (e) {
-      if (!dragging) return;
-      var row = e.target.closest(rowSelector);
-      container.querySelectorAll(".over").forEach(function (r) { r.classList.remove("over"); });
-      if (!row || row === dragging) return;
-      e.preventDefault();
-      container.insertBefore(dragging, row);
-      onDrop(Array.prototype.map.call(container.querySelectorAll(rowSelector), function (r) { return r.getAttribute(idAttr); }));
-    });
-    container.addEventListener("dragend", function () {
-      if (dragging) dragging.classList.remove("dragging");
-      container.querySelectorAll(".over").forEach(function (r) { r.classList.remove("over"); });
-      dragging = null;
+      busy = true;
+      var ids = o.group ? o.group(row.getAttribute(o.attr)) : [row.getAttribute(o.attr)];
+      var scroller = row.parentElement;
+      while (scroller && !(scroller.scrollHeight > scroller.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(scroller).overflowY))) scroller = scroller.parentElement;
+      var page = !scroller;
+      scroller = scroller || document.documentElement;
+      var x = e.clientX, y = e.clientY, startY = y, before = null, started = false, frame = 0, last = 0;
+      var line = document.createElement("div"), tag = document.createElement("div");
+      line.className = "pk-sort-line";
+      tag.className = "pk-sort-tag";
+      tag.textContent = o.label(ids);
+
+      function rows() { return Array.prototype.slice.call(container.querySelectorAll(o.row)); }
+      function moving(r) { return ids.indexOf(r.getAttribute(o.attr)) !== -1; }
+      function box() { return page ? { top: 0, bottom: innerHeight } : scroller.getBoundingClientRect(); }
+      function place() {
+        var all = rows(), still = all.filter(function (r) { return !moving(r); });
+        var next = still.filter(function (r) { var b = r.getBoundingClientRect(); return y < b.top + b.height / 2; })[0];
+        before = next ? next.getAttribute(o.attr) : null;
+        var at = next ? next.getBoundingClientRect().top : (still[still.length - 1] || all[all.length - 1]).getBoundingClientRect().bottom;
+        var side = container.getBoundingClientRect(), b = box();
+        line.style.top = Math.min(Math.max(at, b.top), b.bottom) - 1 + "px";
+        line.style.left = side.left + "px";
+        line.style.width = side.width + "px";
+        tag.style.transform = "translate(" + (x + 14) + "px, " + (y + 10) + "px)";
+      }
+      function tick() {
+        var b = box(), up = Math.max(b.top, 0) + 70 - y, down = y - (Math.min(b.bottom, innerHeight) - 70);
+        var by = up > 0 ? -up : down > 0 ? down : 0;
+        // By the clock, not by the frame: the same speed on any screen.
+        var now = performance.now(), seconds = Math.min((now - last) / 1000, 0.1);
+        last = now;
+        if (by) scroller.scrollTop += (by < 0 ? -1 : 1) * Math.min(150 + Math.abs(by) * 18, 1800) * seconds;
+        place();
+        frame = requestAnimationFrame(tick);
+      }
+      function move(ev) {
+        if (ev.pointerId !== e.pointerId) return;
+        x = ev.clientX; y = ev.clientY;
+        if (started || Math.abs(y - startY) < 5) return;
+        started = true;
+        rows().forEach(function (r) { if (moving(r)) r.classList.add("pk-moving"); });
+        document.body.appendChild(line);
+        document.body.appendChild(tag);
+        document.body.classList.add("pk-sorting");
+        last = performance.now();
+        tick();
+      }
+      function end(drop) {
+        cancelAnimationFrame(frame);
+        removeEventListener("pointermove", move);
+        removeEventListener("pointerup", upped);
+        removeEventListener("pointercancel", cancel);
+        removeEventListener("keydown", key, true);
+        line.remove(); tag.remove();
+        document.body.classList.remove("pk-sorting");
+        rows().forEach(function (r) { r.classList.remove("pk-moving"); });
+        busy = false;
+        if (!drop || !started) return;
+        place();
+        o.onDrop(pkPlaceBefore(rows().map(function (r) { return r.getAttribute(o.attr); }), ids, before), ids);
+        // Letting go over the row would otherwise count as a click on it.
+        var swallow = function (ev) { ev.stopPropagation(); ev.preventDefault(); };
+        addEventListener("click", swallow, true);
+        setTimeout(function () { removeEventListener("click", swallow, true); }, 0);
+      }
+      function upped(ev) { if (ev.pointerId === e.pointerId) { x = ev.clientX; y = ev.clientY; end(true); } }
+      function cancel() { end(false); }
+      function key(ev) { if (ev.key === "Escape") { ev.stopPropagation(); end(false); } }
+      addEventListener("pointermove", move);
+      addEventListener("pointerup", upped);
+      addEventListener("pointercancel", cancel);
+      addEventListener("keydown", key, true);
     });
   }
 
-  pkSortable($("pkList"), ".pk-pick", "data-pk-id", pkSaveOrder);
+  /** `group` in front of `before` (null is the end), in the order it has in the list. */
+  function pkPlaceBefore(ids, group, before) {
+    var moving = ids.filter(function (id) { return group.indexOf(id) !== -1; });
+    var rest = ids.filter(function (id) { return group.indexOf(id) === -1; });
+    var at = before === null ? -1 : rest.indexOf(before);
+    return at < 0 ? rest.concat(moving) : rest.slice(0, at).concat(moving, rest.slice(at));
+  }
+  /** `group` with its first at number `n`, counting from 1. */
+  function pkPlaceAt(ids, group, n) {
+    var rest = ids.filter(function (id) { return group.indexOf(id) === -1; });
+    return pkPlaceBefore(ids, group, n <= rest.length ? rest[Math.max(0, n - 1)] : null);
+  }
+
+  pkSortable($("pkList"), {
+    row: ".pk-pick", attr: "data-pk-id", onDrop: pkSaveOrder,
+    label: function (ids) { return pk.picks.filter(function (p) { return p.id === ids[0]; })[0].title; }
+  });
 
   $("pkList").addEventListener("click", function (e) {
     var row = e.target.closest(".pk-pick");
@@ -3672,6 +3762,7 @@
 
   /* ---- the editor ---- */
   function pkOpen(id) {
+    if (!pk.current || pk.current.id !== id) { pk.ticked = {}; pk.lastTick = null; }
     Promise.all([api("/api/admin/picks/" + encodeURIComponent(id)), pkLoadUsers()]).then(function (res) {
       pkApply(res[0]);
       pkPanels("editor");
@@ -3755,6 +3846,34 @@
     area.style.overflowY = area.scrollHeight + 2 > 440 ? "auto" : "hidden";
   }
 
+  /* When a title of Leaving soon leaves, and the way back for one moved by hand. */
+  function pkLeavesHtml(it) {
+    if (it.leavesAt === undefined) return "";
+    return '<span class="pk-leaves">' + (it.leavesAt ? "leaves " + pkShortDate(it.leavesAt) : "") + '</span>' +
+      (it.placed ? '<button class="ghost pk-mini" data-pk-release="' + esc(it.id) + '" title="You put this here. Press to let it go back to its place by leaving date.">placed by you ✕</button>' : "");
+  }
+  function pkPlaceHtml(it, n) {
+    return '<input class="pk-place" inputmode="numeric" maxlength="4" value="' + n + '" data-pk-place="' + esc(it.id) + '" data-pk-was="' + n + '" title="Type a number and press Enter to move it there">';
+  }
+
+  /* A pick's titles as short rows, for putting them in order. */
+  function pkArrangeHtml(present) {
+    var n = pkChosen().length, off = n ? "" : " disabled";
+    return '<div class="note" style="margin:6px 0">Drag a title, or type its new number. To move several together, tick them (hold Shift to tick everything in between), then drag any one of them or use the buttons.</div>' +
+      '<div class="pk-arr-bar"><b>' + (n ? n + " ticked" : "None ticked") + '</b>' +
+      '<button class="ghost" data-pk-arr="top"' + off + '>To the top</button><button class="ghost" data-pk-arr="bottom"' + off + '>To the bottom</button>' +
+      '<span>To number <input class="pk-place" id="pkArrTo" inputmode="numeric" maxlength="4"> <button class="ghost" data-pk-arr="to"' + off + '>Move</button></span>' +
+      '<button class="ghost" data-pk-arr="none"' + off + '>Untick all</button></div>' +
+      '<div class="pk-arr-list">' + present.map(function (row, i) {
+        var it = row.it, on = !!pk.ticked[it.id];
+        return '<div class="pk-arr' + (on ? " on" : "") + '" data-pk-item="' + esc(it.id) + '"><span class="pk-grip">⠿</span>' +
+          '<input type="checkbox" data-pk-tick="' + esc(it.id) + '"' + (on ? " checked" : "") + '>' + pkPlaceHtml(it, i + 1) + thumbHtml(it.posterUrl) +
+          '<span class="t">' + esc(it.displayTitle) + (it.displayYear ? ' <span class="muted">' + it.displayYear + '</span>' : "") + '</span>' + pkLeavesHtml(it) + '</div>';
+      }).join("") + '</div>';
+  }
+  function pkShownIds() { return pk.items.filter(function (it) { return it.inLibrary; }).map(function (it) { return it.id; }); }
+  function pkChosen() { return pkShownIds().filter(function (id) { return pk.ticked[id]; }); }
+
   function pkRenderItems() {
     var p = pk.current, ranked = !!p.ranked, labelled = !ranked && !!p.labelled;
     var present = [], missing = [];
@@ -3763,9 +3882,15 @@
     $("pkCounts").textContent = present.length + (present.length === 1 ? " title" : " titles") + " on the site" +
       (missing.length ? " · " + missing.length + " not in the library" : "");
 
-    $("pkItems").innerHTML = present.length ? present.map(function (row) {
+    $("pkArrange").hidden = present.length < 2;
+    $("pkArrange").textContent = pk.arranging ? "Done arranging" : "Arrange";
+    $("pkLeavingLine").hidden = p.id !== "leaving-soon";
+    $("pkSortAll").hidden = !pk.items.some(function (it) { return it.placed; });
+
+    var old = $("pkItems").querySelector(".pk-arr-list"), scroll = old ? old.scrollTop : 0;
+    $("pkItems").innerHTML = present.length && pk.arranging ? pkArrangeHtml(present) : present.length ? present.map(function (row, at) {
       var it = row.it;
-      return '<div class="pk-item' + (ranked ? "" : labelled ? " labelled" : " unranked") + '" draggable="true" data-pk-item="' + esc(it.id) + '">' +
+      return '<div class="pk-item' + (ranked ? "" : labelled ? " labelled" : " unranked") + '" data-pk-item="' + esc(it.id) + '">' +
         '<span class="pk-grip" title="Drag to reorder">⠿</span>' +
         (ranked
           ? '<input class="pk-rank" type="number" min="1" value="' + (it.rank === null ? "" : it.rank) + '" placeholder="' + (row.index + 1) +
@@ -3777,7 +3902,7 @@
         thumbHtml(it.posterUrl) +
         '<div><div class="pk-item-head"><div class="pk-item-title">' + esc(it.displayTitle) +
         (it.displayYear ? ' <span>' + it.displayYear + '</span>' : "") + (it.kind === "show" ? ' <span>· show</span>' : it.kind === "episode" ? ' <span>· episode</span>' : "") + '</div>' +
-        '<div class="pk-inline"><button class="ghost pk-mini" data-pk-item-move="up" title="Move up">↑</button>' +
+        '<div class="pk-inline">' + pkLeavesHtml(it) + pkPlaceHtml(it, at + 1) + '<button class="ghost pk-mini" data-pk-item-move="up" title="Move up">↑</button>' +
         '<button class="ghost pk-mini" data-pk-item-move="down" title="Move down">↓</button>' +
         '<button class="ghost pk-mini" data-pk-item-remove title="Remove from this pick">✕</button></div></div>' +
         '<textarea class="pk-writeup" placeholder="Why this one. A blank line starts a new paragraph.">' + esc(it.writeup || "") + '</textarea>' +
@@ -3789,6 +3914,7 @@
         '<div class="pk-passages" hidden></div></div></div>';
     }).join("") : '<div class="muted" style="padding:6px 0">No titles from the library yet. Add one below.</div>';
 
+    if (pk.arranging && $("pkItems").querySelector(".pk-arr-list")) $("pkItems").querySelector(".pk-arr-list").scrollTop = scroll;
     $("pkItems").querySelectorAll(".pk-writeup").forEach(pkAutoGrow);
 
     $("pkMissingWrap").hidden = !missing.length;
@@ -3908,16 +4034,67 @@
     if (row && e.target.matches(".pk-writeup, .pk-credit, .pk-rank, .pk-word-in")) pkSaveItem(row);
   });
 
-  function pkReorderItems(ids) {
-    // Titles the library lacks keep their place after the ones shown.
-    var shown = {}; ids.forEach(function (id) { shown[id] = true; });
-    var all = ids.concat(pk.items.filter(function (it) { return !shown[it.id]; }).map(function (it) { return it.id; }));
-    return api("/api/admin/picks/" + encodeURIComponent(pk.current.id) + "/items", { method: "PUT", body: { ids: all } })
-      .then(function (data) { pk.items = data.items || []; pkRenderItems(); })
-      .catch(function (e) { show("err", e.message); pkOpen(pk.current.id); });
+  /* The list changes at once and is saved behind it, one save after another.
+     Only the last save's answer is shown: an earlier one would put later moves
+     back for a moment. */
+  var pkSaving = Promise.resolve(), pkSaves = 0;
+  function pkSaveItems(body) {
+    var mine = ++pkSaves, id = pk.current.id;
+    pkSaving = pkSaving.then(function () {
+      return api("/api/admin/picks/" + encodeURIComponent(id) + "/items", { method: "PUT", body: body });
+    }).then(function (data) {
+      if (mine !== pkSaves || !pk.current || pk.current.id !== id) return;
+      pk.items = data.items || [];
+      pkRenderItems();
+    }).catch(function (e) { show("err", e.message); if (pk.current && pk.current.id === id) pkOpen(id); });
   }
 
-  pkSortable($("pkItems"), ".pk-item", "data-pk-item", pkReorderItems);
+  function pkReorderItems(ids, moved) {
+    // Titles the library lacks keep their place after the ones shown.
+    var shown = {}, byId = {};
+    ids.forEach(function (id) { shown[id] = true; });
+    pk.items.forEach(function (it) { byId[it.id] = it; });
+    var all = ids.concat(pk.items.filter(function (it) { return !shown[it.id]; }).map(function (it) { return it.id; }));
+    pk.items = all.map(function (id) { return byId[id]; });
+    pkRenderItems();
+    pkSaveItems({ ids: all, moved: moved });
+  }
+
+  pkSortable($("pkItems"), {
+    row: ".pk-item, .pk-arr", attr: "data-pk-item", wholeRow: ".pk-arr", onDrop: pkReorderItems,
+    group: function (id) { return pk.arranging && pk.ticked[id] ? pkChosen() : [id]; },
+    label: function (ids) { return ids.length > 1 ? ids.length + " titles" : pk.items.filter(function (it) { return it.id === ids[0]; })[0].displayTitle; }
+  });
+
+  $("pkArrange").addEventListener("click", function () { pk.arranging = !pk.arranging; pk.ticked = {}; pkRenderItems(); });
+  $("pkSortAll").addEventListener("click", function () { pkSaveItems({ by_leaving: "all" }); });
+  $("pkItems").addEventListener("change", function (e) {
+    var id = e.target.getAttribute("data-pk-place");
+    if (id === null) return;
+    var n = Number(e.target.value);
+    if (/^\d+$/.test(e.target.value.trim()) && n >= 1) pkReorderItems(pkPlaceAt(pkShownIds(), [id], n), [id]);
+    else e.target.value = e.target.getAttribute("data-pk-was");
+  });
+  $("pkItems").addEventListener("click", function (e) {
+    var back = e.target.getAttribute("data-pk-release"), act = e.target.getAttribute("data-pk-arr"), tick = e.target.getAttribute("data-pk-tick");
+    if (back !== null) { pkSaveItems({ by_leaving: [back] }); return; }
+    var ids = pkShownIds();
+    if (tick !== null) {
+      var from = e.shiftKey && pk.lastTick ? ids.indexOf(pk.lastTick) : -1, at = ids.indexOf(tick);
+      (from < 0 ? [tick] : ids.slice(Math.min(from, at), Math.max(from, at) + 1)).forEach(function (id) { pk.ticked[id] = e.target.checked; });
+      pk.lastTick = tick;
+      // After the click is done: redrawing inside it would undo the tick.
+      setTimeout(pkRenderItems, 0);
+      return;
+    }
+    if (act === null) return;
+    var chosen = pkChosen();
+    if (act === "none") { pk.ticked = {}; pkRenderItems(); return; }
+    if (act === "top") pkReorderItems(pkPlaceAt(ids, chosen, 1), chosen);
+    if (act === "bottom") pkReorderItems(pkPlaceBefore(ids, chosen, null), chosen);
+    var to = $("pkArrTo").value.trim();
+    if (act === "to" && /^\d+$/.test(to) && Number(to) >= 1) pkReorderItems(pkPlaceAt(ids, chosen, Number(to)), chosen);
+  });
 
   function pkRemoveItem(id) {
     return api(pkItemUrl(id), { method: "DELETE" }).then(function () {
@@ -3937,7 +4114,7 @@
       var i = ids.indexOf(id), j = move.getAttribute("data-pk-item-move") === "up" ? i - 1 : i + 1;
       if (j < 0 || j >= ids.length) return;
       ids.splice(j, 0, ids.splice(i, 1)[0]);
-      pkReorderItems(ids);
+      pkReorderItems(ids, [id]);
       return;
     }
     if (e.target.closest("[data-pk-item-remove]")) {

@@ -1,6 +1,7 @@
 import { requireAdmin } from "@/lib/admin-auth";
-import { describePickItems } from "@/lib/pick-admin";
-import { addPickItem, getPick, listPickItems, setPickItemOrder } from "@/lib/picks";
+import { describePick } from "@/lib/pick-admin";
+import { orderLeavingByHand, sortLeavingAgain } from "@/lib/folder-removals";
+import { addPickItem, getPick, LEAVING_PICK_ID, listPickItems, setPickItemOrder } from "@/lib/picks";
 import { pathFromEpisodeKey } from "@/lib/episode-key";
 import { getGroupedPathMap } from "@/lib/library-curation";
 import { matchTitle } from "@/lib/scraping/match";
@@ -66,7 +67,7 @@ export async function POST(
       addPickItem(id, { kind: "film", imdbId, rawTitle: title.trim(), rawYear: year });
     }
     return Response.json(
-      { ok: true, items: await describePickItems(listPickItems(id)) },
+      { ok: true, items: await describePick(id) },
       { status: 201, headers: NO_STORE },
     );
   } catch (error) {
@@ -81,7 +82,14 @@ export async function POST(
   }
 }
 
-/** PUT /api/admin/picks/{id}/items — { ids } in the new order. */
+/**
+ * PUT /api/admin/picks/{id}/items
+ *   { ids, moved? }                   the new order, and which titles were moved to get it
+ *   { by_leaving: "all" | [ids] }     Leaving soon: these go back to their place by leaving date
+ *
+ * `moved` matters in Leaving soon, which sorts itself: those titles stay where
+ * they were put. Without it, every title counts as moved.
+ */
 export async function PUT(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
@@ -95,12 +103,20 @@ export async function PUT(
 
   try {
     const body = await readJsonBody(request);
-    const ids = body.ids;
-    if (!Array.isArray(ids) || !ids.every((x) => typeof x === "string")) {
-      throw new ValidationError("ids must be an array of item ids.");
+    const isIds = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
+    const again = body.by_leaving;
+    if (again !== undefined) {
+      if (id !== LEAVING_PICK_ID) throw new ValidationError("Only Leaving soon is ordered by leaving date.");
+      if (again !== "all" && !isIds(again)) throw new ValidationError("by_leaving must be \"all\" or an array of item ids.");
+      await sortLeavingAgain(again);
+      return Response.json({ ok: true, items: await describePick(id) }, { headers: NO_STORE });
     }
-    setPickItemOrder(id, ids as string[]);
-    return Response.json({ ok: true, items: await describePickItems(listPickItems(id)) }, { headers: NO_STORE });
+    const { ids, moved = ids } = body;
+    if (!isIds(ids)) throw new ValidationError("ids must be an array of item ids.");
+    if (!isIds(moved)) throw new ValidationError("moved must be an array of item ids.");
+    if (id === LEAVING_PICK_ID) await orderLeavingByHand(ids, moved);
+    else setPickItemOrder(id, ids);
+    return Response.json({ ok: true, items: await describePick(id) }, { headers: NO_STORE });
   } catch (error) {
     if (error instanceof ValidationError) {
       return Response.json({ error: "invalid_request", message: error.message }, { status: 400, headers: NO_STORE });

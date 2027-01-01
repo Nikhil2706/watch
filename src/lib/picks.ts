@@ -48,6 +48,8 @@ export interface PickItem {
   rank: number | null;
   /** The word shown under the poster in a labelled pick. */
   label: string | null;
+  /** Leaving soon only: 1 when put where it is by hand (leaving-order.ts). */
+  placed: number;
   kind: PickItemKind;
   imdb_id: string | null;
   group_id: string | null;
@@ -435,6 +437,16 @@ export function setPickItemOrder(pickId: string, ids: string[]): void {
   const rest = all.filter((id) => !wanted.includes(id));
   renumber(pickId, [...wanted, ...rest]);
   touch(pickId);
+}
+
+/** Which titles of a pick are where they are by hand: exactly `ids`. */
+export function setPlacedItems(pickId: string, ids: ReadonlySet<string>): void {
+  transaction((db) => {
+    for (const item of listPickItems(pickId)) {
+      const placed = ids.has(item.id) ? 1 : 0;
+      if (item.placed !== placed) db.prepare("UPDATE pick_items SET placed = ? WHERE id = ?").run(placed, item.id);
+    }
+  });
 }
 
 /* ------------------------------------------------------------------ *
