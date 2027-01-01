@@ -4,6 +4,7 @@ import * as cheerio from "cheerio";
 
 import { logEvent, recordExternalApiCall } from "../events";
 import { upsertScrapedArticle, withoutStoredUrls, type FilmMentionInput } from "./articles";
+import { parseListPage } from "./yearendlists-parse";
 
 /**
  * yearendlists.com — an index of OTHER publications' year-end film lists
@@ -88,32 +89,6 @@ export async function discoverYearendlistsUrls(year: number, maxPages = 12): Pro
   return [...urls];
 }
 
-export interface ParsedListEntry {
-  rank: number;
-  title: string;
-}
-
-export interface ParsedList {
-  listTitle: string;
-  entries: ParsedListEntry[];
-}
-
-export function parseListPage(html: string): ParsedList | null {
-  const $ = cheerio.load(html);
-  const listTitle = $(".post-header h2").first().text().trim();
-  if (!listTitle) return null;
-
-  const entries: ParsedListEntry[] = [];
-  $("ol > li[value]").each((_, li) => {
-    const $li = $(li);
-    const rank = Number($li.attr("value"));
-    const title = $li.find(".book-title a").first().text().trim();
-    if (Number.isFinite(rank) && title) entries.push({ rank, title });
-  });
-
-  return entries.length > 0 ? { listTitle, entries } : null;
-}
-
 export interface YearendlistsRunResult {
   /** Lists this year's category page links to. */
   listsOnSite: number;
@@ -139,6 +114,7 @@ export async function runYearendlistsScrape(year: number, maxPages = 12): Promis
   let listsProcessed = 0;
   let entriesFound = 0;
   let matchedCount = 0;
+  let unreadable = 0;
 
   for (const path of urls) {
     const html = await fetchHtml(path);
@@ -146,7 +122,10 @@ export async function runYearendlistsScrape(year: number, maxPages = 12): Promis
     if (!html) continue;
 
     const parsed = parseListPage(html);
-    if (!parsed) continue;
+    if (!parsed) {
+      unreadable++;
+      continue;
+    }
 
     const mentions: FilmMentionInput[] = parsed.entries.map((e) => ({
       rawTitle: e.title,
@@ -170,6 +149,12 @@ export async function runYearendlistsScrape(year: number, maxPages = 12): Promis
     listsProcessed++;
     entriesFound += parsed.entries.length;
     matchedCount += result.matchedCount;
+  }
+
+  // One odd page is routine; none readable means the site changed its layout,
+  // and "0 found" would hide that.
+  if (unreadable > 0 && listsProcessed === 0 && unreadable >= 3) {
+    throw new Error(`Found ${urls.length} new lists for ${year} but could not read any of them: the site's pages have probably changed.`);
   }
 
   return { listsOnSite: discovered.length, listsProcessed, entriesFound, matchedCount };

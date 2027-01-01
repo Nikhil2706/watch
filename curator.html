@@ -2415,7 +2415,7 @@
       showTab((sessionStorage.getItem("jfg_tab") || "library").replace(/^notify$/, "picks"));
       loadCuration();
       loadQueue();
-      if (!$("acYearInput").value) $("acYearInput").value = new Date().getFullYear();
+      if (!$("acYearInput").value) $("acYearInput").value = acListsYear();
       loadAcSources();
       loadHealth();
       loadEvents();
@@ -8048,9 +8048,15 @@
     }).join("");
   }
 
+  // The year whose lists are coming out: until March, still last year's.
+  function acListsYear() {
+    var now = new Date();
+    return now.getMonth() < 2 ? now.getFullYear() - 1 : now.getFullYear();
+  }
+
   $("acRunYearendlists").addEventListener("click", function () {
     var btn = $("acRunYearendlists");
-    var year = Number($("acYearInput").value) || new Date().getFullYear();
+    var year = Number($("acYearInput").value) || acListsYear();
     btn.disabled = true; btn.textContent = "Running…";
     api("/api/admin/accolades/run-yearendlists", { method: "POST", body: { year: year } })
       .then(function (r) {
