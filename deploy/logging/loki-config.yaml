@@ -1,0 +1,63 @@
+# Single-process Loki keeping everything on its own volume. One machine, a few
+# containers: none of Loki's scale-out parts are needed.
+auth_enabled: false
+
+server:
+  http_listen_port: 3100
+  log_level: warn
+
+common:
+  instance_addr: 127.0.0.1
+  path_prefix: /loki
+  storage:
+    filesystem:
+      chunks_directory: /loki/chunks
+      rules_directory: /loki/rules
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+
+schema_config:
+  configs:
+    - from: 2026-01-01
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+
+limits_config:
+  retention_period: ${LOGS_RETENTION:-336h}
+  # The first start reads each container's whole json-file log (up to 100 MB
+  # per container), some of it weeks old.
+  reject_old_samples: true
+  reject_old_samples_max_age: 336h
+  ingestion_rate_mb: 8
+  ingestion_burst_size_mb: 16
+  max_query_series: 2000
+  volume_enabled: true
+  allow_structured_metadata: true
+  # Our own `service` label is enough; don't add a service_name copy.
+  discover_service_name: []
+
+compactor:
+  working_directory: /loki/compactor
+  retention_enabled: true
+  delete_request_store: filesystem
+  compaction_interval: 30m
+
+query_range:
+  results_cache:
+    cache:
+      embedded_cache:
+        enabled: true
+        max_size_mb: 32
+
+ingester:
+  chunk_idle_period: 30m
+  max_chunk_age: 2h
+
+analytics:
+  reporting_enabled: false

@@ -1,0 +1,18 @@
+{
+  "name": "watch-logs-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "MCP server over the watch stack logs (Loki) and the site event feed",
+  "type": "module",
+  "main": "server.mjs",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "zod": "^4.6.7"
+  }
+}

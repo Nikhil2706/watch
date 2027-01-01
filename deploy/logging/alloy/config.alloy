@@ -1,0 +1,224 @@
+// What alloy collects, how it labels each line, and where it sends it.
+//
+// Labels on every line (keep them few: each distinct set is its own stream):
+//   source    "docker" or "host"
+//   project   compose project: watch, watch-dev, watch-logs, ... ("host" for files)
+//   service   compose service (gate, worker, jellyfin, ...) or the host log's name
+//   container container name (docker only)
+//   level     error | warn | info, worked out from the text, since none of the
+//             site's own logs are structured
+
+// ---- Containers -----------------------------------------------------------
+
+discovery.docker "all" {
+  host             = "unix:///var/run/docker.sock"
+  refresh_interval = "15s"
+}
+
+discovery.relabel "containers" {
+  targets = discovery.docker.all.targets
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+    target_label  = "project"
+  }
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+  // A container started outside compose (the console, a one-off run) is
+  // named after itself.
+  rule {
+    source_labels = ["service", "container"]
+    separator     = ";"
+    regex         = ";(.*)"
+    target_label  = "service"
+  }
+  rule {
+    source_labels = ["project"]
+    regex         = ""
+    replacement   = "none"
+    target_label  = "project"
+  }
+}
+
+loki.source.docker "containers" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.all.targets
+  relabel_rules = discovery.relabel.containers.rules
+  labels        = { source = "docker" }
+  forward_to    = [loki.process.levels.receiver]
+}
+
+// ---- The Mac's own job logs -------------------------------------------------
+// launchd jobs from deploy/mac/launchd write to ~/Library/Logs, mounted here
+// read-only at /host-logs. Only the watch ones are read.
+
+local.file_match "host_logs" {
+  path_targets = [
+    {"__path__" = "/host-logs/watch-*.log"},
+    {"__path__" = "/host-logs/jellyfin-gate-*.log"},
+  ]
+  sync_period = "30s"
+}
+
+// One file a night (watch-health/2026-12-22.txt, ...): read each new file whole.
+local.file_match "host_dated" {
+  path_targets = [
+    {"__path__" = "/host-logs/watch-health/*"},
+    {"__path__" = "/host-logs/watch-subtitles/*"},
+  ]
+  sync_period       = "30s"
+  // Only last night's and today's: the older ones would land as "now".
+  ignore_older_than = "36h"
+}
+
+discovery.relabel "host" {
+  targets = array.concat(local.file_match.host_logs.targets, local.file_match.host_dated.targets)
+
+  rule {
+    source_labels = ["__path__"]
+    regex         = "/host-logs/([^/]+)/.*"
+    target_label  = "service"
+  }
+  rule {
+    source_labels = ["__path__"]
+    regex         = "/host-logs/([^/]+?)(\\.err)?\\.log"
+    target_label  = "service"
+  }
+  rule {
+    target_label = "source"
+    replacement  = "host"
+  }
+  rule {
+    target_label = "project"
+    replacement  = "host"
+  }
+}
+
+// The long-lived logs go back months and carry no timestamps of their own:
+// read from the end, or months of old lines would all land as "now". Once
+// alloy has a position for a file (kept in alloy-data) it carries on from it.
+discovery.relabel "host_logs" {
+  targets = discovery.relabel.host.output
+  rule {
+    source_labels = ["__path__"]
+    regex         = "/host-logs/[^/]+\\.log"
+    action        = "keep"
+  }
+}
+
+discovery.relabel "host_dated" {
+  targets = discovery.relabel.host.output
+  rule {
+    source_labels = ["__path__"]
+    regex         = "/host-logs/[^/]+/.+"
+    action        = "keep"
+  }
+}
+
+loki.source.file "host_logs" {
+  targets       = discovery.relabel.host_logs.output
+  tail_from_end = true
+  forward_to    = [loki.process.levels.receiver]
+}
+
+loki.source.file "host_dated" {
+  targets       = discovery.relabel.host_dated.output
+  tail_from_end = false
+  forward_to    = [loki.process.levels.receiver]
+}
+
+// ---- Level ------------------------------------------------------------------
+// Later stages win, so: info, then warn, then error.
+//   Jellyfin:  [ERR] / [FTL] / [WRN]
+//   cloudflared and Go services: level=error / ERR / WRN
+//   everything else: the words themselves.
+
+loki.process "levels" {
+  // Loki refusing lines older than the retention, which happens once when a
+  // container's whole log is first read. Not worth keeping, and not an error.
+  stage.drop {
+    expression = ".*(timestamp too old|entry too far behind).*"
+  }
+
+  stage.static_labels {
+    values = { level = "info" }
+  }
+
+  stage.match {
+    selector = "{level=\"info\"} |~ \"(?i)(\\\\[WRN\\\\]|\\\\bWRN\\\\b|level=warn|\\\\bwarn(ing)?\\\\b|deprecated|retrying|timed out|timeout)\""
+    stage.static_labels {
+      values = { level = "warn" }
+    }
+  }
+
+  stage.match {
+    selector = "{level=~\"info|warn\"} |~ \"(?i)(\\\\[(ERR|FTL)\\\\]|\\\\bERR\\\\b|level=(error|fatal)|\\\\berror\\\\b|\\\\bfailed\\\\b|\\\\bfailure\\\\b|exception|\\\\bfatal\\\\b|panic|EACCES|ENOENT|ECONNREFUSED|ECONNRESET|uncaught|unhandled|traceback|killed|out of memory|\\\\bOOM\\\\b)\""
+    stage.static_labels {
+      values = { level = "error" }
+    }
+  }
+
+  // Lines that say "0 errors", "no errors", "failed: 0" are not errors.
+  stage.match {
+    selector = "{level=\"error\"} |~ \"(?i)(\\\\b0 (errors?|failed|failures)\\\\b|\\\\bno (errors?|failures)\\\\b|failed: 0\\\\b|errors?: 0\\\\b)\""
+    stage.static_labels {
+      values = { level = "info" }
+    }
+  }
+
+  // Lines that say their own level in logfmt (grafana, loki, alloy,
+  // cloudflared): that wins over the words too.
+  stage.match {
+    selector = "{source=\"docker\"} |~ \"\\\\b(level|lvl)=(info|debug|INF|DBG)\\\\b\""
+    stage.static_labels {
+      values = { level = "info" }
+    }
+  }
+  stage.match {
+    selector = "{source=\"docker\"} |~ \"\\\\b(level|lvl)=(warn|warning|WRN)\\\\b\""
+    stage.static_labels {
+      values = { level = "warn" }
+    }
+  }
+  stage.match {
+    selector = "{source=\"docker\"} |~ \"\\\\b(level|lvl)=(error|eror|fatal|crit|ERR)\\\\b\""
+    stage.static_labels {
+      values = { level = "error" }
+    }
+  }
+
+  // Jellyfin says its own level; when it does, that wins over the words.
+  stage.match {
+    selector = "{service=\"jellyfin\"} |~ \"^\\\\[[0-9:]+\\\\] \\\\[(INF|DBG|VRB)\\\\]\""
+    stage.static_labels {
+      values = { level = "info" }
+    }
+  }
+  stage.match {
+    selector = "{service=\"jellyfin\"} |~ \"^\\\\[[0-9:]+\\\\] \\\\[WRN\\\\]\""
+    stage.static_labels {
+      values = { level = "warn" }
+    }
+  }
+  stage.match {
+    selector = "{service=\"jellyfin\"} |~ \"^\\\\[[0-9:]+\\\\] \\\\[(ERR|FTL)\\\\]\""
+    stage.static_labels {
+      values = { level = "error" }
+    }
+  }
+
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

@@ -1,0 +1,132 @@
+# ---------------------------------------------------------------------------
+# watch-logs: the logging dashboard and the logs MCP server.
+#
+# A compose project of its own ("watch-logs"), separate from the site's stack,
+# so a deploy of the site never touches it and a problem here can never take
+# the site down. Start, stop and update it on its own:
+#
+#   docker compose -f deploy/logging/docker-compose.yml --env-file .env up -d --build
+#
+#   alloy    reads every container's logs through the Docker socket and the
+#            Mac's own job logs (~/Library/Logs), works out a level, and sends
+#            them to loki.
+#   loki     stores them for LOGS_RETENTION (14 days by default).
+#   grafana  the dashboard, at http://127.0.0.1:3300.
+#   logs-mcp the MCP server, at http://127.0.0.1:3301/mcp, which needs
+#            LOGS_MCP_API_KEY as a bearer token.
+#
+# Memory: the ceilings below add up to about 1.1 GB. In use it is about
+# 400-500 MB. The Docker VM on the Mac is small (about 6 GB) and has killed
+# builds for lack of memory before, so every service has a hard limit.
+#
+# Ports bind to 127.0.0.1 by default: nothing here is reachable off the Mac
+# until LOGS_MCP_BIND / GRAFANA_BIND say so (see README.md).
+# ---------------------------------------------------------------------------
+
+name: watch-logs
+
+services:
+  loki:
+    image: grafana/loki:3.5.7
+    container_name: watch-logs-loki
+    restart: unless-stopped
+    command: ["-config.file=/etc/loki/config.yaml", "-config.expand-env=true"]
+    cpus: "0.5"
+    mem_limit: 384m
+    environment:
+      - LOGS_RETENTION=${LOGS_RETENTION:-336h}
+    volumes:
+      - ./loki-config.yaml:/etc/loki/config.yaml:ro
+      - loki-data:/loki
+    networks:
+      - logs
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3100/ready | grep -q ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
+  alloy:
+    image: grafana/alloy:v1.11.3
+    container_name: watch-logs-alloy
+    restart: unless-stopped
+    command: ["run", "--storage.path=/var/lib/alloy/data", "/etc/alloy/config.alloy"]
+    cpus: "0.25"
+    mem_limit: 256m
+    depends_on:
+      loki:
+        condition: service_healthy
+    volumes:
+      - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
+      # Read-only: alloy only lists containers and reads their logs.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      # The launchd jobs' logs (watch-up, host jobs, backup, health, yield...).
+      - ${HOST_LOGS_PATH:-${HOME}/Library/Logs}:/host-logs:ro
+      # Where it is up to in each log, so a restart neither repeats nor skips.
+      - alloy-data:/var/lib/alloy/data
+    networks:
+      - logs
+
+  grafana:
+    image: grafana/grafana:12.2.1
+    container_name: watch-logs-grafana
+    restart: unless-stopped
+    cpus: "0.5"
+    mem_limit: 384m
+    depends_on:
+      loki:
+        condition: service_healthy
+    ports:
+      - "${GRAFANA_BIND:-127.0.0.1}:3300:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_AUTH_ANONYMOUS_ENABLED=false
+      - GF_ANALYTICS_REPORTING_ENABLED=false
+      - GF_ANALYTICS_CHECK_FOR_UPDATES=false
+      - GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES=false
+      - GF_NEWS_NEWS_FEED_ENABLED=false
+      # Its own query log at info is a line per panel per refresh.
+      - GF_LOG_LEVEL=warn
+      - GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/var/lib/grafana/dashboards/watch-logs.json
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    networks:
+      - logs
+
+  logs-mcp:
+    build:
+      context: ./mcp
+    image: watch-logs-mcp:latest
+    container_name: watch-logs-mcp
+    restart: unless-stopped
+    cpus: "0.25"
+    mem_limit: 128m
+    depends_on:
+      loki:
+        condition: service_healthy
+    ports:
+      - "${LOGS_MCP_BIND:-127.0.0.1}:3301:3301"
+    environment:
+      - LOGS_MCP_API_KEY=${LOGS_MCP_API_KEY:?set LOGS_MCP_API_KEY in .env}
+      - LOKI_URL=http://loki:3100
+      # The site's own event feed (the admin Health tab), read with the admin
+      # key. host.docker.internal is the Mac, where the gate listens on :3000.
+      - GATE_URL=${LOGS_GATE_URL:-http://host.docker.internal:3000}
+      - ADMIN_API_KEY=${ADMIN_API_KEY:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - logs
+
+networks:
+  logs:
+
+volumes:
+  loki-data:
+  alloy-data:
+  grafana-data:
