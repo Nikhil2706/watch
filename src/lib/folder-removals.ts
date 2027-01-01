@@ -1,18 +1,19 @@
 import "server-only";
 
-import { lstat, readdir, realpath, rm } from "node:fs/promises";
+import { lstat, readdir, realpath, rm, unlink } from "node:fs/promises";
 import { cache } from "react";
 
 import { getAdminMovies, invalidateAdminMovies } from "./admin-library-cache";
 import { invalidate } from "./cache";
 import { asRow, asRows, getDb } from "./db";
 import { env } from "./env";
-import { daysLeft, isRemovableFolder, leavingAt, LEAVING_DAYS, type RemovalMark } from "./leaving-soon";
+import { daysLeft, filesGoingWith, isRemovablePath, isVideoFile, leavingAt, LEAVING_DAYS, type RemovalMark } from "./leaving-soon";
 import { getGroup, getGroupedPathMap } from "./library-curation";
 import { addPickItem, deletePickItem, getPick, LEAVING_PICK_ID, listPickItems } from "./picks";
 
 /**
- * Folders marked to be deleted from the library and from the drive.
+ * Folders, and single films, marked to be deleted from the library and from the
+ * drive. A film is marked on its own when it shares a folder with others.
  *
  * Marking is one click in the console and can be taken back at any time in
  * the thirty days that follow. Nothing is touched on the disk until then:
@@ -25,7 +26,8 @@ import { addPickItem, deletePickItem, getPick, LEAVING_PICK_ID, listPickItems } 
  *     run first saw it due. One wrong clock reading (the WSL clock has been
  *     seen to jump) cannot delete anything; it takes two, a day apart.
  *   - the path is checked again at the moment of deleting, on the disk: it
- *     must be a real folder (not a link), strictly inside the library.
+ *     must be a real folder or video file (not a link), strictly inside the
+ *     library.
  */
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -46,7 +48,7 @@ function activeRows(): RemovalRow[] {
   );
 }
 
-/** Every folder currently marked. One read per page render, however many posters ask. */
+/** Every folder and file currently marked. One read per page render, however many posters ask. */
 export const leavingMarks = cache((): RemovalMark[] => activeRows().map((r) => ({ path: r.path, deleteAt: r.delete_at })));
 
 /**
@@ -67,14 +69,17 @@ export function leavingDaysForItem(item: { Id: string; Path?: string; Type?: str
 }
 
 export interface FolderRemoval {
-  /** The part under the library, as the console names folders: "Horror/Wolf Creek". */
+  /** The part under the library, as the console names folders: "Horror/Wolf Creek". For a file, with its name. */
   folder: string;
+  /** One film's file rather than a folder. */
+  file: boolean;
   markedAt: number;
   deleteAt: number;
-  /** Films and episodes the library holds inside it now. */
+  /** Films and episodes the library holds inside it now (a file is itself one). */
   titles: number;
 }
 
+const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 const underLibrary = (path: string) => path.slice(env.mediaLibraryPath.replace(/\/+$/, "").length + 1);
 
 export async function listFolderRemovals(): Promise<FolderRemoval[]> {
@@ -83,15 +88,17 @@ export async function listFolderRemovals(): Promise<FolderRemoval[]> {
   const all = await getAdminMovies().catch(() => []);
   return rows.map((r) => ({
     folder: underLibrary(r.path),
+    // By name, unless films are inside it: download folders are sometimes called "Film.mkv".
+    file: isVideoFile(baseName(r.path)) && !all.some((m) => m.Path?.startsWith(r.path + "/")),
     markedAt: r.marked_at,
     deleteAt: r.delete_at,
-    titles: all.filter((m) => m.Path?.startsWith(r.path + "/")).length,
+    titles: all.filter((m) => m.Path === r.path || m.Path?.startsWith(r.path + "/")).length,
   }));
 }
 
-/** Marks a folder (a library path, already validated by the caller's use of toLibraryPath). Marking twice keeps the first date. */
+/** Marks a folder or a video file (a library path, already validated by the caller's use of toLibraryPath). Marking twice keeps the first date. */
 export function markFolderForRemoval(path: string): { deleteAt: number } {
-  if (!isRemovableFolder(path, env.mediaLibraryPath)) throw new Error("That folder cannot be marked.");
+  if (!isRemovablePath(path, env.mediaLibraryPath)) throw new Error("That cannot be marked.");
   const now = Date.now();
   getDb()
     .prepare(
@@ -286,25 +293,24 @@ export function listKeptWriteups(): KeptWriteup[] {
  * The deleting
  * ------------------------------------------------------------------ */
 
-const VIDEO = /\.(mkv|mp4|avi|m4v|mov|wmv|mpg|mpeg|ts|webm|flv)$/i;
-
 async function countVideos(dir: string): Promise<number> {
   let n = 0;
   for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
     if (entry.isDirectory()) n += await countVideos(`${dir}/${entry.name}`);
-    else if (entry.isFile() && VIDEO.test(entry.name)) n += 1;
+    else if (entry.isFile() && isVideoFile(entry.name)) n += 1;
   }
   return n;
 }
 
 /**
- * Deletes one folder from the drive, or says why not. The checks are made
+ * Deletes one folder, or one film with its subtitles, from the drive, or says
+ * why not. The checks are made
  * against the disk as it is now, not against what was true when it was
  * marked.
  */
-async function deleteFolder(path: string): Promise<{ files: number } | { refused: string }> {
+async function deleteMarked(path: string): Promise<{ files: number } | { refused: string }> {
   const root = env.mediaLibraryPath.replace(/\/+$/, "");
-  if (!isRemovableFolder(path, root)) return { refused: "not a folder inside the library" };
+  if (!isRemovablePath(path, root)) return { refused: "not inside the library" };
   const info = await lstat(path).catch(() => null);
   // Already gone (deleted by hand, or the drive is not attached): nothing to
   // do, and with the drive missing certainly nothing to conclude.
@@ -312,10 +318,22 @@ async function deleteFolder(path: string): Promise<{ files: number } | { refused
     const libraryThere = await lstat(root).then((s) => s.isDirectory()).catch(() => false);
     return libraryThere ? { files: 0 } : { refused: "the library folder is not there" };
   }
-  if (info.isSymbolicLink() || !info.isDirectory()) return { refused: "not a real folder" };
+  const isFilm = info.isFile() && isVideoFile(baseName(path));
+  if (!isFilm && !info.isDirectory()) return { refused: "not a real folder or video file" };
   const real = await realpath(path);
   const realRoot = await realpath(root);
   if (!real.startsWith(realRoot + "/")) return { refused: "resolves outside the library" };
+
+  if (isFilm) {
+    const dir = path.slice(0, path.lastIndexOf("/"));
+    const beside = filesGoingWith(baseName(path), await readdir(dir));
+    await unlink(path);
+    // The film is gone by now; a subtitle that will not go is not a failure.
+    for (const name of beside) {
+      await unlink(`${dir}/${name}`).catch((error) => console.error(`[folder-removals] left ${dir}/${name}:`, error));
+    }
+    return { files: 1 };
+  }
 
   const files = await countVideos(path);
   await rm(path, { recursive: true, force: false });
@@ -348,7 +366,7 @@ export async function runFolderRemovals(): Promise<RemovalRun> {
     if (!asRow(db.prepare("SELECT 1 AS x FROM folder_removals WHERE path = ? AND deleted_at IS NULL").get(row.path))) continue;
 
     try {
-      const result = await deleteFolder(row.path);
+      const result = await deleteMarked(row.path);
       if ("refused" in result) {
         run.refused.push({ folder: underLibrary(row.path), why: result.refused });
         console.error(`[folder-removals] not deleting ${row.path}: ${result.refused}`);

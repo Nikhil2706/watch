@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { daysLeft, isRemovableFolder, leavingAt, leavingLabel } from "./leaving-soon.ts";
+import { daysLeft, filesGoingWith, isRemovablePath, isVideoFile, leavingAt, leavingLabel } from "./leaving-soon.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -34,13 +34,44 @@ test("days are counted up, never below nothing", () => {
 });
 
 test("only a folder inside the library can be marked", () => {
-  assert.equal(isRemovableFolder("/media/Horror", "/media"), true);
-  assert.equal(isRemovableFolder("/media/American/Steven Spielberg", "/media/"), true);
-  assert.equal(isRemovableFolder("/media", "/media"), false);
-  assert.equal(isRemovableFolder("/media/", "/media"), false);
-  assert.equal(isRemovableFolder("/media/Horror/../..", "/media"), false);
-  assert.equal(isRemovableFolder("/media/./Horror", "/media"), false);
-  assert.equal(isRemovableFolder("/mediaother/Horror", "/media"), false);
-  assert.equal(isRemovableFolder("/etc", "/media"), false);
-  assert.equal(isRemovableFolder("/media/Horror", ""), false);
+  assert.equal(isRemovablePath("/media/Horror", "/media"), true);
+  assert.equal(isRemovablePath("/media/American/Steven Spielberg", "/media/"), true);
+  assert.equal(isRemovablePath("/media", "/media"), false);
+  assert.equal(isRemovablePath("/media/", "/media"), false);
+  assert.equal(isRemovablePath("/media/Horror/../..", "/media"), false);
+  assert.equal(isRemovablePath("/media/./Horror", "/media"), false);
+  assert.equal(isRemovablePath("/mediaother/Horror", "/media"), false);
+  assert.equal(isRemovablePath("/etc", "/media"), false);
+  assert.equal(isRemovablePath("/media/Horror", ""), false);
+});
+
+test("a film in a shared folder can be marked on its own", () => {
+  const marks = [{ path: "/media/Harun Farocki/Peter Lorre.avi", deleteAt: 5000 }];
+  assert.equal(isRemovablePath("/media/Harun Farocki/Peter Lorre.avi", "/media"), true);
+  assert.equal(leavingAt("/media/Harun Farocki/Peter Lorre.avi", marks), 5000);
+  assert.equal(leavingAt("/media/Harun Farocki/An Image.mkv", marks), null);
+  assert.equal(leavingAt("/media/Harun Farocki", marks), null);
+});
+
+test("a video file is known by its name; macOS companions are not videos", () => {
+  assert.equal(isVideoFile("Film.MKV"), true);
+  assert.equal(isVideoFile("._Film.mkv"), false);
+  assert.equal(isVideoFile("Film.srt"), false);
+});
+
+test("a film takes its own subtitles with it and nothing of its neighbours'", () => {
+  const names = [
+    "Film.mkv", "._Film.mkv", "Film.eng.srt", "._Film.eng.srt", "Film.srt", "Film.nfo",
+    "Film.2.mkv", "Film.2.eng.srt", "._Film.2.mkv", "Film Two.mkv", "Film Two.srt", "Film.txt", "poster.jpg",
+  ];
+  assert.deepEqual(filesGoingWith("Film.mkv", names).sort(), ["._Film.eng.srt", "._Film.mkv", "Film.eng.srt", "Film.nfo", "Film.srt"]);
+  assert.deepEqual(filesGoingWith("Film.2.mkv", names).sort(), ["._Film.2.mkv", "Film.2.eng.srt"]);
+});
+
+test("a second English track goes too, when no other film has that name", () => {
+  assert.deepEqual(filesGoingWith("Film.mkv", ["Film.mkv", "Film.2.eng.srt"]), ["Film.2.eng.srt"]);
+});
+
+test("two files of one name share their subtitles, so those stay", () => {
+  assert.deepEqual(filesGoingWith("Film.avi", ["Film.avi", "Film.mkv", "Film.srt"]), []);
 });

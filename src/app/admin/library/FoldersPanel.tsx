@@ -32,9 +32,21 @@ interface Folder {
   folders: number;
   marked?: boolean;
   leavesAt?: number | null;
+  /** A film directly in the folder, listed after its folders: it can be marked, not scanned or opened. */
+  video?: boolean;
 }
+interface Level {
+  folders?: Folder[];
+  videos?: Array<Pick<Folder, "path" | "name" | "marked" | "leavesAt">>;
+}
+/** One level as the tree lists it: its folders, then the films in it. */
+const rowsOf = (d: Level): Folder[] => [
+  ...(d.folders ?? []),
+  ...(d.videos ?? []).map((v) => ({ ...v, files: 0, folders: 0, video: true })),
+];
 interface Removal {
   folder: string;
+  file?: boolean;
   titles: number;
   deleteAt: number;
 }
@@ -64,8 +76,8 @@ export function FoldersPanel({
 
   const loadLevel = useCallback(async (path: string, force = false) => {
     if (!force && kids[path]) return;
-    const data = await adminApi<{ folders: Folder[] }>(`/api/admin/library/folders?path=${encodeURIComponent(path)}`);
-    setKids((k) => ({ ...k, [path]: data.folders ?? [] }));
+    const data = await adminApi<Level>(`/api/admin/library/folders?path=${encodeURIComponent(path)}`);
+    setKids((k) => ({ ...k, [path]: rowsOf(data) }));
   }, [kids]);
 
   const loadRemovals = useCallback(async () => {
@@ -218,8 +230,8 @@ export function FoldersPanel({
       const fresh: Record<string, Folder[]> = {};
       await Promise.all(
         openLevels.map(async (p) => {
-          const d = await adminApi<{ folders: Folder[] }>(`/api/admin/library/folders?path=${encodeURIComponent(p)}`);
-          fresh[p] = d.folders ?? [];
+          const d = await adminApi<Level>(`/api/admin/library/folders?path=${encodeURIComponent(p)}`);
+          fresh[p] = rowsOf(d);
         }),
       );
       setKids(fresh);
@@ -249,21 +261,24 @@ export function FoldersPanel({
       if (f.files) bits.push(`${f.files} file${f.files === 1 ? "" : "s"}`);
       if (f.folders) bits.push(`${f.folders} folder${f.folders === 1 ? "" : "s"}`);
       const leaving = f.leavesAt ? daysUntil(f.leavesAt, now) : null;
+      const what = f.video ? "film" : "folder";
       out.push(
         <div key={f.path} className={`adm-fp-row${leaving !== null ? " leaving" : ""}`} style={{ paddingLeft: 8 + depth * 20 }}>
-          <button type="button" className="adm-fp-twist" disabled={!f.folders} aria-expanded={isOpen} onClick={() => toggleOpen(f.path)}>
+          <button type="button" className="adm-fp-twist" disabled={!f.folders && !f.files} aria-expanded={isOpen} onClick={() => toggleOpen(f.path)}>
             {isOpen ? "▾" : "▸"}
           </button>
-          <input
-            type="checkbox"
-            aria-label={`Scan ${f.name}`}
-            checked={Boolean(checked[f.path])}
-            onChange={(e) => setChecked({ ...checked, [f.path]: e.target.checked })}
-          />
+          {f.video ? null : (
+            <input
+              type="checkbox"
+              aria-label={`Scan ${f.name}`}
+              checked={Boolean(checked[f.path])}
+              onChange={(e) => setChecked({ ...checked, [f.path]: e.target.checked })}
+            />
+          )}
           <span className="adm-fp-name">{f.name}</span>
-          <span className="hint">{bits.join(" · ") || "empty"}</span>
+          <span className="hint">{f.video ? "" : bits.join(" · ") || "empty"}</span>
           {f.marked ? (
-            <button type="button" className="secondary adm-fp-del" title="Press to keep this folder" onClick={() => toggleRemoval(f.path)}>
+            <button type="button" className="secondary adm-fp-del" title={`Press to keep this ${what}`} onClick={() => toggleRemoval(f.path)}>
               Deleted in {leaving} day{leaving === 1 ? "" : "s"} · Keep
             </button>
           ) : leaving !== null ? (
@@ -274,7 +289,7 @@ export function FoldersPanel({
             <button
               type="button"
               className="secondary adm-fp-del"
-              title="Mark this folder and everything in it to be deleted in 30 days"
+              title={f.video ? "Mark this film and its subtitles to be deleted in 30 days" : "Mark this folder and everything in it to be deleted in 30 days"}
               onClick={() => toggleRemoval(f.path)}
             >
               Delete in 30 days
@@ -326,7 +341,14 @@ export function FoldersPanel({
       {removals.length ? (
         <div className="adm-fp-leaving">
           <b>
-            {removals.length} folder{removals.length === 1 ? "" : "s"} marked to be deleted
+            {[
+              [removals.filter((r) => !r.file).length, "folder"] as const,
+              [removals.filter((r) => r.file).length, "film"] as const,
+            ]
+              .filter(([n]) => n > 0)
+              .map(([n, word]) => `${n} ${word}${n === 1 ? "" : "s"}`)
+              .join(" and ")}{" "}
+            marked to be deleted
           </b>{" "}
           ({removals.reduce((n, r) => n + r.titles, 0)} titles):{" "}
           {removals.map((r) => `${r.folder} in ${daysUntil(r.deleteAt, now)}d`).join(", ")}
@@ -338,7 +360,8 @@ export function FoldersPanel({
       <p className="hint">
         Tick folders to scan them for new files; ticking a folder covers everything inside it. “Delete in 30 days” marks a folder at
         one press: the films in it show as leaving soon on the site, and on the date the folder and everything in it is deleted from
-        the library and the drive. Press it again any time before then to keep the folder.
+        the library and the drive. Open a folder to mark one film in it: only that film and its subtitles go. Press again any time
+        before then to keep it.
       </p>
     </div>
   );

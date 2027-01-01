@@ -1583,7 +1583,8 @@ CREATE TABLE IF NOT EXISTS folder_match_suggestions (
 -- inside only say "Leaving soon". due_seen_at is the first scheduled run that
 -- found the folder due: it is deleted on a later run, never on that one, so
 -- a single wrong clock reading cannot delete anything. A deleted folder's row
--- is kept, with deleted_at and how many video files went. See
+-- is kept, with deleted_at and how many video files went. path may also be one
+-- video file, for a film that shares its folder. See
 -- folder-removals.ts.
 CREATE TABLE IF NOT EXISTS folder_removals (
   path          TEXT PRIMARY KEY,   -- as Jellyfin sees it: /media/Horror/Wolf Creek

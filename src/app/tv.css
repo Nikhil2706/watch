@@ -1082,6 +1082,32 @@ html[data-tv="true"] .value-row {
   font-size: 1.02rem;
 }
 
+/* Special features. The card clips its contents, so the link's own ring,
+   drawn outside it, was cut off and nothing showed which one was chosen. The
+   card itself lifts and lights instead, as a poster does. */
+html[data-tv="true"] .sf-list {
+  gap: 24px;
+}
+
+html[data-tv="true"] .sf-card {
+  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+}
+
+html[data-tv="true"] .sf-card:focus-within {
+  position: relative;
+  z-index: 1;
+  transform: scale(1.05);
+  border-color: var(--accent);
+  background: var(--surface-2);
+  box-shadow: 0 0 0 4px var(--accent), 0 18px 40px rgba(0, 0, 0, 0.55);
+}
+
+html[data-tv="true"] .sf-link:focus,
+html[data-tv="true"] .sf-link:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
 html[data-tv="true"] .cast-card {
   width: 150px;
 }

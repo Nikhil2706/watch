@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { friendsFeed, maySeeActivity, parseVisibility, reviewSnippet, stars, takesLine } from "./friends-feed.ts";
+import { friendsFeed, maySeeActivity, parseVisibility, reviewSnippet, stars, takesLine, watchKey } from "./friends-feed.ts";
 
 test("friends see each other's activity; nobody sees their own; 'nobody' hides it", () => {
   const base = { viewerId: "a", ownerId: "b", ownerVisibility: "friends" as const, friends: true };
@@ -74,4 +74,25 @@ test("the card's line: stars when rated, and how many more friends", () => {
 test("a review's snippet is one line, quoted, cut with an ellipsis", () => {
   assert.equal(reviewSnippet("  Wrecked\n me. "), "“Wrecked me.”");
   assert.equal(reviewSnippet("x".repeat(100), 10), `“${"x".repeat(9)}…”`);
+});
+
+test("watching a film and then rating it is one card, not two", () => {
+  const forImdb = (id: string) => `imdb:${id}`;
+  const watched = watchKey({ itemId: "a8", imdbId: "tt4160708" }, forImdb);
+  const cards = friendsFeed(
+    [
+      { kind: "watched", userId: "u", username: "abhi", filmKey: watched, at: 1 },
+      { kind: "rated", userId: "u", username: "abhi", filmKey: forImdb("tt4160708"), at: 2, score: 8 },
+    ],
+    10,
+  );
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0]!.takes[0]!.watched, true);
+  assert.equal(cards[0]!.takes[0]!.score, 8);
+});
+
+test("an episode is keyed by its show, and a file with no IMDb id by itself", () => {
+  const forImdb = (id: string) => `imdb:${id}`;
+  assert.equal(watchKey({ itemId: "e1", groupId: "g", imdbId: "tt1" }, forImdb), "group:g");
+  assert.equal(watchKey({ itemId: "x" }, forImdb), "item:x");
 });

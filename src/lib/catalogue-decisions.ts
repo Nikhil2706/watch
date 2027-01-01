@@ -11,7 +11,6 @@ import { fileProblems, requestRecheck, setDamagedAllowed } from "./file-checks";
 import {
   addToGroup,
   excludePath,
-  getGroupedPathMap,
   removeFromGroup,
   unexcludePath,
   unwhitelistPath,
@@ -98,7 +97,6 @@ interface Projected {
 
 /** What the listing read leaves out and a decision needs: see facts(). */
 interface FullSources extends ListingSources {
-  groups: ReturnType<typeof getGroupedPathMap>;
   problems: ReturnType<typeof fileProblems>;
   /** Each marked feature's first place, by item id: null when it is mapped nowhere. */
   featureOf: Map<string, string | null>;
@@ -110,18 +108,14 @@ function readSources(): FullSources {
     const t = f.targets[0];
     featureOf.set(f.itemId, t ? (t.targetLabel ?? t.targetId) : null);
   }
-  return { ...readListingSources(), groups: getGroupedPathMap(), problems: fileProblems(), featureOf };
+  return { ...readListingSources(), problems: fileProblems(), featureOf };
 }
 
 /**
- * The listing's facts, plus two things the listing read leaves out because
- * neither changes a listing, and both matter here:
- *  - the show a file is in: being in one answers "what is this?"
- *    (catalogue-state.ts, SILENCED_BY_GROUP); without it every episode with no
- *    metadata of its own counted as needing you;
- *  - damage the curator has allowed: the listing only knows damage nobody
- *    has, so after "show anyway" the file looked undamaged and "take off"
- *    had nothing to take back.
+ * The listing's facts, plus what the listing read leaves out because it
+ * changes no listing, and matters here: damage the curator has allowed. The
+ * listing only knows damage nobody has, so after "show anyway" the file looked
+ * undamaged and "take off" had nothing to take back.
  */
 function facts(item: AdminMovieListItem, s: FullSources): CatalogueFacts {
   const listed = listingFacts(item, s);
@@ -134,7 +128,6 @@ function facts(item: AdminMovieListItem, s: FullSources): CatalogueFacts {
   const check = s.problems.get(item.Path);
   return {
     ...f,
-    group: s.groups.get(item.Path) ?? null,
     damaged: check?.verdict === "damaged" ? { allowed: check.allowed, detail: check.detail || null } : null,
   };
 }
