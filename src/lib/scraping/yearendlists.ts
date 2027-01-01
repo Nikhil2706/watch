@@ -1,10 +1,8 @@
 import "server-only";
 
-import * as cheerio from "cheerio";
-
 import { logEvent, recordExternalApiCall } from "../events";
 import { upsertScrapedArticle, withoutStoredUrls, type FilmMentionInput } from "./articles";
-import { parseListPage } from "./yearendlists-parse";
+import { looksUnreadable, parseCategoryPage, parseListPage } from "./yearendlists-parse";
 
 /**
  * yearendlists.com — an index of OTHER publications' year-end film lists
@@ -59,11 +57,7 @@ async function fetchHtml(path: string): Promise<string | null> {
 
 /**
  * Discovers list-page URLs from a year's movies category, following
- * pagination up to maxPages. Scoped to `.graphical-posts .graphical-post`
- * specifically — the category page also carries a site-wide nav widget and
- * a cross-category "other lists" sidebar that link to non-movie lists
- * (books, albums), and a looser `a[href^="/2025/"]` selector picks those up
- * too.
+ * pagination up to maxPages.
  */
 export async function discoverYearendlistsUrls(year: number, maxPages = 12): Promise<string[]> {
   const urls = new Set<string>();
@@ -73,15 +67,9 @@ export async function discoverYearendlistsUrls(year: number, maxPages = 12): Pro
   while (path && page < maxPages) {
     const html = await fetchHtml(path);
     if (!html) break;
-    const $ = cheerio.load(html);
-
-    $(".graphical-posts .graphical-post a[href^='/']").each((_, el) => {
-      const href = $(el).attr("href");
-      if (href) urls.add(href);
-    });
-
-    const next = $("a.pagination-icon-link[rel='next']").attr("href");
-    path = next ?? null;
+    const found = parseCategoryPage(html);
+    for (const url of found.urls) urls.add(url);
+    path = found.next;
     page++;
     if (path) await sleep(REQUEST_DELAY_MS);
   }
@@ -123,7 +111,7 @@ export async function runYearendlistsScrape(year: number, maxPages = 12): Promis
 
     const parsed = parseListPage(html);
     if (!parsed) {
-      unreadable++;
+      if (looksUnreadable(html)) unreadable++;
       continue;
     }
 
@@ -154,7 +142,7 @@ export async function runYearendlistsScrape(year: number, maxPages = 12): Promis
   // One odd page is routine; none readable means the site changed its layout,
   // and "0 found" would hide that.
   if (unreadable > 0 && listsProcessed === 0 && unreadable >= 3) {
-    throw new Error(`Found ${urls.length} new lists for ${year} but could not read any of them: the site's pages have probably changed.`);
+    throw new Error(`Found ${urls.length} new lists for ${year} but could not read them: the site's pages have probably changed.`);
   }
 
   return { listsOnSite: discovered.length, listsProcessed, entriesFound, matchedCount };
