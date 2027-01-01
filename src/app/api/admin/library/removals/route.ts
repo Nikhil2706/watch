@@ -7,6 +7,7 @@ import {
   syncLeavingPick,
   unmarkFolderForRemoval,
 } from "@/lib/folder-removals";
+import { MAX_LEAVING_DAYS, parseLeavingDays } from "@/lib/leaving-soon";
 import { toLibraryPath } from "@/lib/library-folders";
 import { optionalPath, optionalString, readJsonBody, ValidationError } from "@/lib/validation";
 
@@ -31,6 +32,7 @@ export async function GET(request: Request): Promise<Response> {
 /**
  * POST /api/admin/library/removals
  *   { action: "mark", folder }     the folder and everything in it is deleted thirty days from now
+ *   { action: "mark", folder, days }   ...or that many days from now; on one already marked, changes its date
  *   { action: "unmark", folder }   takes that back
  *
  * `folder` is the part under the library ("Horror/Wolf Creek"), as the
@@ -50,8 +52,10 @@ export async function POST(request: Request): Promise<Response> {
     if (!path) throw new ValidationError("That is not a folder in the library.");
 
     if (action === "mark") {
+      const days = body.days === undefined ? undefined : parseLeavingDays(body.days);
+      if (days === null) throw new ValidationError(`days must be a whole number from 1 to ${MAX_LEAVING_DAYS}.`);
       try {
-        const marked = markFolderForRemoval(path);
+        const marked = markFolderForRemoval(path, days);
         // Not awaited: marking has to stay as fast as pressing, and the pick
         // catching up a moment later is soon enough.
         void syncLeavingPick().catch((error) => console.error("[removals] leaving pick not updated:", error));

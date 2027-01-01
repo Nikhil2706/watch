@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { daysLeft, filesGoingWith, isRemovablePath, isVideoFile, leavingAt, leavingLabel } from "./leaving-soon.ts";
+import { daysLeft, filesGoingWith, isRemovablePath, isVideoFile, leavingAt, leavingLabel, parseLeavingDays } from "./leaving-soon.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -74,4 +74,10 @@ test("a second English track goes too, when no other film has that name", () => 
 
 test("two files of one name share their subtitles, so those stay", () => {
   assert.deepEqual(filesGoingWith("Film.avi", ["Film.avi", "Film.mkv", "Film.srt"]), []);
+});
+
+test("a custom number of days is a whole number from 1 to ten years", () => {
+  assert.equal(parseLeavingDays(1), 1);
+  assert.equal(parseLeavingDays(90), 90);
+  for (const bad of [0, -5, 1.5, 3651, NaN, Infinity, "90", "", null, undefined]) assert.equal(parseLeavingDays(bad), null);
 });

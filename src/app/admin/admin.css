@@ -523,10 +523,31 @@
   font-size: 0.75rem;
   padding: 3px 8px;
 }
-.adm-fp-leaving {
-  font-size: 0.82rem;
-  margin-bottom: 8px;
-  color: var(--warm);
+.adm .adm-fp-mark {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  font-size: 0.75rem;
+}
+.adm .adm-fp-days {
+  width: 48px;
+  padding: 3px 6px;
+  font-size: 0.75rem;
+  text-align: center;
+}
+.adm .adm-fp-where {
+  display: block;
+  margin: 0;
+}
+.adm .adm-fp-head > input[type="text"] {
+  flex: 1 1 160px;
+  width: auto;
+  max-width: 280px;
+  margin: 0;
+}
+.adm .adm-fp-mark input {
+  margin: 0;
 }
 
 /* ---- messages ---- */

@@ -240,7 +240,7 @@ const KINDS: JobKind[] = [
     kind: "folder_removals",
     label: "Delete folders and films whose time is up",
     description:
-      "Deletes, from the library and the drive, folders and single films marked in the console thirty days ago or more. Each goes on the run after the one that first finds it due. Taking the mark off in the console before then stops it.",
+      "Deletes, from the library and the drive, folders and single films marked in the console whose days (thirty, unless set otherwise) have passed. Each goes on the run after the one that first finds it due. Taking the mark off in the console before then stops it.",
     runner: "gate",
     politeByDefault: true,
     run: async () => {

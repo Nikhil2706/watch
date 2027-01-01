@@ -16,7 +16,7 @@ import { addPickItem, deletePickItem, getPick, LEAVING_PICK_ID, listPickItems } 
  * drive. A film is marked on its own when it shares a folder with others.
  *
  * Marking is one click in the console and can be taken back at any time in
- * the thirty days that follow. Nothing is touched on the disk until then:
+ * the days that follow (thirty, or the number set for it). Nothing is touched on the disk until then:
  * the mark only makes the films inside say "Leaving soon" (leaving-soon.ts).
  * The deleting is done by the scheduled job at the bottom of this file, and
  * that is the only code in this app that removes a film from the drive.
@@ -96,8 +96,12 @@ export async function listFolderRemovals(): Promise<FolderRemoval[]> {
   }));
 }
 
-/** Marks a folder or a video file (a library path, already validated by the caller's use of toLibraryPath). Marking twice keeps the first date. */
-export function markFolderForRemoval(path: string): { deleteAt: number } {
+/**
+ * Marks a folder or a video file (a library path, already validated by the caller's use of toLibraryPath). Marking
+ * twice keeps the first date, unless `days` is given: that sets the date to
+ * that many days from now, and a date already seen due has to be seen again.
+ */
+export function markFolderForRemoval(path: string, days?: number): { deleteAt: number } {
   if (!isRemovablePath(path, env.mediaLibraryPath)) throw new Error("That cannot be marked.");
   const now = Date.now();
   getDb()
@@ -109,7 +113,10 @@ export function markFolderForRemoval(path: string): { deleteAt: number } {
          due_seen_at = CASE WHEN folder_removals.deleted_at IS NULL THEN folder_removals.due_seen_at ELSE NULL END,
          deleted_at = NULL, files_deleted = NULL`,
     )
-    .run(path, now, now + LEAVING_DAYS * DAY_MS);
+    .run(path, now, now + (days ?? LEAVING_DAYS) * DAY_MS);
+  if (days !== undefined) {
+    getDb().prepare("UPDATE folder_removals SET delete_at = ?, due_seen_at = NULL WHERE path = ?").run(now + days * DAY_MS, path);
+  }
   const row = asRow<RemovalRow>(getDb().prepare("SELECT * FROM folder_removals WHERE path = ?").get(path))!;
   return { deleteAt: row.delete_at };
 }
@@ -362,8 +369,8 @@ export async function runFolderRemovals(): Promise<RemovalRun> {
       }
       continue;
     }
-    // The mark may have been taken off while an earlier folder was deleting.
-    if (!asRow(db.prepare("SELECT 1 AS x FROM folder_removals WHERE path = ? AND deleted_at IS NULL").get(row.path))) continue;
+    // The mark may have been taken off, or given more days, while an earlier folder was deleting.
+    if (!asRow(db.prepare("SELECT 1 AS x FROM folder_removals WHERE path = ? AND deleted_at IS NULL AND due_seen_at IS NOT NULL AND delete_at <= ?").get(row.path, now))) continue;
 
     try {
       const result = await deleteMarked(row.path);

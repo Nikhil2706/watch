@@ -1579,7 +1579,8 @@ CREATE TABLE IF NOT EXISTS folder_match_suggestions (
 ) STRICT;
 
 -- Folders marked in the console to be deleted from the library and the drive
--- (v53). delete_at is thirty days after marked_at; until then the films
+-- (v53). delete_at is thirty days after marked_at unless the
+-- curator set another number of days; until then the films
 -- inside only say "Leaving soon". due_seen_at is the first scheduled run that
 -- found the folder due: it is deleted on a later run, never on that one, so
 -- a single wrong clock reading cannot delete anything. A deleted folder's row

@@ -34,6 +34,7 @@ import {
 import { useToasts } from "../Toasts";
 import { FilmPane, ShowPane } from "./Panes";
 import { FoldersPanel, type ScanState } from "./FoldersPanel";
+import { LeavingPanel, type Removal } from "./LeavingPanel";
 import { FolderMatches, FranchisesView, HistoryView, type FolderMatchesHandle } from "./LibraryViews";
 import { Thumb } from "./Thumb";
 
@@ -76,6 +77,18 @@ export function LibraryWorkspace() {
   const [checked, setChecked] = useState<Record<string, boolean>>({});
   const [detailOpen, setDetailOpen] = useState(false);
   const [foldersOpen, setFoldersOpen] = useState(false);
+  const [leavingOpen, setLeavingOpen] = useState(false);
+  const [removals, setRemovals] = useState<Removal[]>([]);
+  const loadRemovals = useCallback(async () => {
+    try {
+      setRemovals((await adminApi<{ removals: Removal[] }>("/api/admin/library/removals")).removals ?? []);
+    } catch {
+      /* the library works without it */
+    }
+  }, []);
+  useEffect(() => {
+    void loadRemovals();
+  }, [loadRemovals]);
   const [scan, setScan] = useState<ScanState | null>(null);
   const [guessing, setGuessing] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -415,9 +428,24 @@ export function LibraryWorkspace() {
           type="button"
           className="secondary"
           title="The library's folders: scan the ones with new files, or mark folders to be deleted"
-          onClick={() => setFoldersOpen((o) => !o)}
+          onClick={() => {
+            setFoldersOpen((o) => !o);
+            setLeavingOpen(false);
+          }}
         >
           Folders…
+        </button>
+        <button
+          type="button"
+          className="secondary"
+          title="Everything marked to be deleted, in one list: change the days, or keep it"
+          onClick={() => {
+            setLeavingOpen((o) => !o);
+            setFoldersOpen(false);
+            void loadRemovals();
+          }}
+        >
+          Marked to delete{removals.length ? ` (${removals.length})` : ""}
         </button>
         <button
           type="button"
@@ -487,7 +515,10 @@ export function LibraryWorkspace() {
         itemCount={items.length}
         onScan={setScan}
         onFinished={onScanFinished}
+        onMarked={loadRemovals}
       />
+
+      <LeavingPanel open={leavingOpen} onClose={() => setLeavingOpen(false)} removals={removals} reload={loadRemovals} />
 
       <div ref={splitRef} className={`adm-split${detailOpen ? " detail-open" : ""}`}>
         <button type="button" className="secondary adm-back" onClick={backToList}>

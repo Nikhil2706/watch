@@ -2,14 +2,22 @@
  * The rules for folders and single films marked to be deleted, kept apart from
  * the database and the disk so they can be tested.
  *
- * A folder is marked in the console and deleted thirty days later, with
+ * A folder is marked in the console and deleted thirty days later (or after
+ * the number of days the curator sets), with
  * everything in it. One video file can be marked the same way, for films that
  * share a folder; only it and its own subtitles go. Until then every film inside says so: a "Leaving soon"
  * row on Home and a badge on its poster wherever it is shown. These work out
  * which films a mark covers and how long they have.
  */
 
+/** How long a mark lasts unless the curator gives it another number of days. */
 export const LEAVING_DAYS = 30;
+export const MAX_LEAVING_DAYS = 3650;
+
+/** A number of days the curator may set: whole, 1 to ten years. Null for anything else, which is refused, never guessed at. */
+export function parseLeavingDays(value: unknown): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= MAX_LEAVING_DAYS ? value : null;
+}
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export interface RemovalMark {

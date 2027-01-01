@@ -20,7 +20,8 @@ const NO_STORE = { "Cache-Control": "no-store" } as const;
  * library ("American/Steven Spielberg"); empty is the top. One level per
  * call: the console opens folders as they are clicked.
  *
- * Each folder also says whether it is marked to be deleted (`marked`), and
+ * Each folder also says whether it is marked to be deleted (`marked`,
+ * with its own date as `deleteAt`), and
  * when it goes if it or a folder above it is (`leavesAt`). `videos` is the
  * films directly in the folder asked for, with the same two, so one of several
  * sharing a folder can be marked on its own.
@@ -54,6 +55,7 @@ export async function GET(request: Request): Promise<Response> {
             folders: inside.filter((x) => x.isDirectory()).length,
             files: inside.filter((x) => x.isFile() && isVideoFile(x.name)).length,
             marked: marks.some((m) => m.path === `${dir}/${e.name}`),
+            deleteAt: marks.find((m) => m.path === `${dir}/${e.name}`)?.deleteAt ?? null,
             leavesAt: leavingAt(`${dir}/${e.name}`, marks),
           };
         }),
@@ -68,6 +70,7 @@ export async function GET(request: Request): Promise<Response> {
           name: e.name,
           path: full.slice(root.length + 1),
           marked: marks.some((m) => m.path === full),
+          deleteAt: marks.find((m) => m.path === full)?.deleteAt ?? null,
           leavesAt: leavingAt(full, marks),
         };
       })
