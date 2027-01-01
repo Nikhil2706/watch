@@ -23,6 +23,9 @@ const USER_AGENT = "jellyfin-gate-curation/1.0 (self-hosted personal media libra
 // Politeness: this is a small, single-maintainer site with no paid infra
 // behind it (the site's own footer says as much) — space requests out.
 const REQUEST_DELAY_MS = 1200;
+// Only a stop for a next-page link that never ends: a full year runs past 13
+// pages of 24 lists.
+const MAX_PAGES = 60;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -59,7 +62,7 @@ async function fetchHtml(path: string): Promise<string | null> {
  * Discovers list-page URLs from a year's movies category, following
  * pagination up to maxPages.
  */
-export async function discoverYearendlistsUrls(year: number, maxPages = 12): Promise<string[]> {
+export async function discoverYearendlistsUrls(year: number, maxPages = MAX_PAGES): Promise<string[]> {
   const urls = new Set<string>();
   let path: string | null = `/category/${year}-movies`;
   let page = 0;
@@ -91,9 +94,8 @@ export interface YearendlistsRunResult {
  * scraped_articles row (url = the list's own page), so re-running is a
  * normal upsert per list, not a giant merge.
  */
-export async function runYearendlistsScrape(year: number, maxPages = 12): Promise<YearendlistsRunResult> {
-  // A year's category runs to three pages of 25; the old cap of 3 pages was
-  // the whole of most years and one page short of the fullest. A published
+export async function runYearendlistsScrape(year: number, maxPages = MAX_PAGES): Promise<YearendlistsRunResult> {
+  // A published
   // list does not change, so one already stored is not fetched again — see
   // withoutStoredUrls() for what re-saving it would cost.
   const discovered = await discoverYearendlistsUrls(year, maxPages);
