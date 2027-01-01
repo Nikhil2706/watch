@@ -6,7 +6,8 @@ import { asRows, getDb } from "./db";
 import { episodeCode } from "./episode-key";
 import { getAlternateVersionPathSet } from "./film-versions";
 import { getExcludedPathSet, getGroup, getGroupedPathMap, getGroupSeriesPoster } from "./library-curation";
-import type { PickItem } from "./picks";
+import { leavingDates } from "./folder-removals";
+import { LEAVING_PICK_ID, listPickItems, type PickItem } from "./picks";
 import { episodeTilesForPaths } from "./tmdb-view";
 
 /**
@@ -25,9 +26,18 @@ export interface AdminPickItem extends PickItem {
   displayTitle: string;
   displayYear: number | null;
   posterUrl: string | null;
+  /** In Leaving soon: when it leaves. */
+  leavesAt?: number | null;
 }
 
-export async function describePickItems(items: PickItem[]): Promise<AdminPickItem[]> {
+/** A pick's titles as the console shows them, in order. */
+export async function describePick(pickId: string): Promise<AdminPickItem[]> {
+  const dates = pickId === LEAVING_PICK_ID ? await leavingDates() : null;
+  const items = await describePickItems(listPickItems(pickId));
+  return dates ? items.map((i) => ({ ...i, leavesAt: dates.get(i.id) ?? null })) : items;
+}
+
+async function describePickItems(items: PickItem[]): Promise<AdminPickItem[]> {
   const movies = await getAdminMovies({ withMediaSources: false });
   // Two files of one film share its IMDb id; the one the site lists is the one to show.
   const alternateVersions = getAlternateVersionPathSet();

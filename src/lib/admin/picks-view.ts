@@ -29,6 +29,9 @@ export interface PickItem {
   displayYear: number | null;
   kind: "film" | "show" | "episode";
   inLibrary: boolean;
+  /** Leaving soon only: when it leaves, and whether it was put where it is by hand. */
+  leavesAt?: number | null;
+  placed?: number;
   posterUrl: string | null;
   imdb_id: string | null;
   rank: number | null;
@@ -106,13 +109,21 @@ export function moved(ids: readonly string[], id: string, dir: "up" | "down"): s
   return next;
 }
 
-/** Drops `dragged` in front of `target`, as the old drag-and-drop did. */
-export function droppedBefore(ids: readonly string[], dragged: string, target: string): string[] {
-  if (dragged === target) return [...ids];
-  const rest = ids.filter((x) => x !== dragged);
-  const at = rest.indexOf(target);
-  rest.splice(at < 0 ? rest.length : at, 0, dragged);
+/** Puts `group` (in the order it has in the list) in front of `before`; null is the end. */
+export function placedBefore(ids: readonly string[], group: readonly string[], before: string | null): string[] {
+  const going = new Set(group);
+  const moving = ids.filter((x) => going.has(x));
+  const rest = ids.filter((x) => !going.has(x));
+  const at = before === null ? -1 : rest.indexOf(before);
+  rest.splice(at < 0 ? rest.length : at, 0, ...moving);
   return rest;
+}
+
+/** Puts `group` so that its first is number `n` in the list, counting from 1. */
+export function placedAt(ids: readonly string[], group: readonly string[], n: number): string[] {
+  const going = new Set(group);
+  const rest = ids.filter((x) => !going.has(x));
+  return placedBefore(ids, group, rest[Math.max(0, Math.round(n) - 1)] ?? null);
 }
 
 /** Titles the library lacks keep their place after the ones shown. */

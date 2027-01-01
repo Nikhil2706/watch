@@ -24,7 +24,8 @@ import {
 } from "./leaving-soon";
 import { getGroup, getGroupedPathMap } from "./library-curation";
 import { forgetLibrarySizes, getDriveSpace, getLibrarySizes } from "./library-sizes";
-import { addPickItem, deletePickItem, getPick, LEAVING_PICK_ID, listPickItems } from "./picks";
+import { arrangeByLeaving, placedByMove, type LeavingEntry } from "./leaving-order";
+import { addPickItem, deletePickItem, getPick, LEAVING_PICK_ID, listPickItems, setPickItemOrder, setPlacedItems } from "./picks";
 
 /**
  * Folders, and single films, marked to be deleted from the library and from the
@@ -193,28 +194,13 @@ export function unmarkFolderForRemoval(path: string): boolean {
  * "Leaving soon", the pick
  * ------------------------------------------------------------------ */
 
-/**
- * Keeps the Leaving soon pick holding exactly the titles that are leaving.
- *
- * It is an ordinary pick with a fixed id (LEAVING_PICK_ID in picks.ts), so
- * everything a pick can do, this can: a line under its title, something
- * written about each film, an order, numbers. This only adds the titles that
- * have started leaving (at the end, soonest first) and takes out the ones
- * that no longer are; whatever was written about a title, and where it was
- * put, stays for as long as the title does.
- *
- * And after: when a title leaves the pick, what was written about it is
- * kept in leaving_writeups, and put back if the title is ever leaving again
- * — a film deleted with its folder, added to the library again later and
- * marked again, comes back with its words.
- *
- * Created the first time anything is marked, live and kept on Home. With
- * nothing leaving it is simply empty, and an empty pick is not shown.
- */
-export async function syncLeavingPick(
-  /** Why titles are leaving the pick on this call, for the record kept of what was written. */
-  because: "deleted" | "kept" = "kept",
-): Promise<{ added: number; removed: number }> {
+interface LeavingTitle {
+  at: number;
+  input: Parameters<typeof addPickItem>[1];
+}
+
+/** Every title that is leaving, under the key its pick item has (pickItemKey). */
+async function leavingTitles(): Promise<Map<string, LeavingTitle>> {
   const marks = activeRows().map((r) => ({ path: r.path, deleteAt: r.delete_at }));
   const all = marks.length ? await getAdminMovies({ withMediaSources: false }) : [];
   const inAShow = getGroupedPathMap();
@@ -222,7 +208,7 @@ export async function syncLeavingPick(
   // What should be in it, keyed the way a pick item is: a film by its IMDb
   // id, a show once however many of its episodes are going, and a film with
   // no IMDb id by its file.
-  const wanted = new Map<string, { at: number; input: Parameters<typeof addPickItem>[1] }>();
+  const wanted = new Map<string, LeavingTitle>();
   for (const m of all) {
     if (!m.Path) continue;
     const at = leavingAt(m.Path, marks);
@@ -244,6 +230,80 @@ export async function syncLeavingPick(
           : { kind: "episode", itemPath: m.Path, rawTitle: m.Name, rawYear: m.ProductionYear ?? null },
     });
   }
+  return wanted;
+}
+
+const pickItemKey = (i: { kind: string; imdb_id: string | null; group_id: string | null; item_path: string | null }) =>
+  i.kind === "show" ? `show:${i.group_id}` : i.kind === "film" ? `film:${i.imdb_id}` : `path:${i.item_path}`;
+
+/** The Leaving soon pick's titles in their order, with when each leaves. */
+function entriesOf(titles: ReadonlyMap<string, LeavingTitle>): LeavingEntry[] {
+  return listPickItems(LEAVING_PICK_ID).map((i) => ({
+    id: i.id,
+    placed: i.placed === 1,
+    leavesAt: titles.get(pickItemKey(i))?.at ?? null,
+  }));
+}
+
+/** When each title of the Leaving soon pick leaves, by pick item id. */
+export async function leavingDates(): Promise<Map<string, number | null>> {
+  return new Map(entriesOf(await leavingTitles()).map((e) => [e.id, e.leavesAt]));
+}
+
+function sortLeaving(entries: LeavingEntry[]): void {
+  const order = arrangeByLeaving(entries);
+  if (entries.some((e, i) => e.id !== order[i])) setPickItemOrder(LEAVING_PICK_ID, order);
+}
+
+/**
+ * The curator moved titles in Leaving soon: `ids` is the new order, `moved`
+ * the ones that were moved. They stay where they were put from now on, unless
+ * sorting would have them there anyway.
+ */
+export async function orderLeavingByHand(ids: string[], moved: readonly string[]): Promise<void> {
+  // Read first: nothing may wait between writing the order and the marks.
+  const titles = await leavingTitles();
+  setPickItemOrder(LEAVING_PICK_ID, ids);
+  const entries = entriesOf(titles);
+  const wasMoved = new Set(moved);
+  const held = placedByMove(entries, wasMoved);
+  setPlacedItems(
+    LEAVING_PICK_ID,
+    new Set(entries.filter((e) => (wasMoved.has(e.id) ? held.has(e.id) : e.placed)).map((e) => e.id)),
+  );
+}
+
+/** Lets titles go back to their place by leaving date: these, or all of them. */
+export async function sortLeavingAgain(ids: readonly string[] | "all"): Promise<void> {
+  const titles = await leavingTitles();
+  const entries = entriesOf(titles).map((e) => (ids === "all" || ids.includes(e.id) ? { ...e, placed: false } : e));
+  setPlacedItems(LEAVING_PICK_ID, new Set(entries.filter((e) => e.placed).map((e) => e.id)));
+  sortLeaving(entries);
+}
+
+/**
+ * Keeps the Leaving soon pick holding exactly the titles that are leaving.
+ *
+ * It is an ordinary pick with a fixed id (LEAVING_PICK_ID in picks.ts), so
+ * everything a pick can do, this can: a line under its title, something
+ * written about each film, an order, numbers. This only adds the titles that
+ * have started leaving and takes out the ones that no longer are; whatever
+ * was written about a title, and where it was put by hand, stays for as long
+ * as the title does. The rest are kept in order of leaving (leaving-order.ts).
+ *
+ * And after: when a title leaves the pick, what was written about it is
+ * kept in leaving_writeups, and put back if the title is ever leaving again
+ * — a film deleted with its folder, added to the library again later and
+ * marked again, comes back with its words.
+ *
+ * Created the first time anything is marked, live and kept on Home. With
+ * nothing leaving it is simply empty, and an empty pick is not shown.
+ */
+export async function syncLeavingPick(
+  /** Why titles are leaving the pick on this call, for the record kept of what was written. */
+  because: "deleted" | "kept" = "kept",
+): Promise<{ added: number; removed: number }> {
+  const wanted = await leavingTitles();
 
   const db = getDb();
   if (!getPick(LEAVING_PICK_ID)) {
@@ -256,12 +316,10 @@ export async function syncLeavingPick(
     ).run(LEAVING_PICK_ID, top + 1, now, now, now);
   }
 
-  const keyOf = (i: { kind: string; imdb_id: string | null; group_id: string | null; item_path: string | null }) =>
-    i.kind === "show" ? `show:${i.group_id}` : i.kind === "film" ? `film:${i.imdb_id}` : `path:${i.item_path}`;
   const have = new Set<string>();
   let removed = 0;
   for (const item of listPickItems(LEAVING_PICK_ID)) {
-    const key = keyOf(item);
+    const key = pickItemKey(item);
     if (wanted.has(key) && !have.has(key)) {
       have.add(key);
       continue;
@@ -314,6 +372,7 @@ export async function syncLeavingPick(
     if (kept?.label) db.prepare("UPDATE pick_items SET label = ? WHERE id = ?").run(kept.label, item.id);
     added += 1;
   }
+  sortLeaving(entriesOf(wanted));
   return { added, removed };
 }
 
